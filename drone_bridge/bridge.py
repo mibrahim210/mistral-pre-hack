@@ -185,14 +185,12 @@ class Service:
             self.accepted(self.link.arm())  # normal arm once; NEVER force/retry bypass
             deadline = time.perf_counter()+15
             while not self.link.snapshot()['armed']:
-                self.ensure()
                 if time.perf_counter()>deadline:
                     raise OperationError('armed heartbeat timeout')
                 time.sleep(0.1)
             self.accepted(self.link.takeoff())
             deadline = time.perf_counter()+60
             while True:
-                self.ensure()
                 s = self.link.snapshot()
                 if s['telemetry_age_s'] is not None and s['telemetry_age_s']<3 and abs((s['relative_alt_m'] or 0)-20)<=1:
                     break
@@ -213,7 +211,6 @@ class Service:
                 self.accepted(self.link.set_mode('LAND'))
             deadline = time.perf_counter()+60
             while self.link.snapshot()['armed']:
-                self.ensure()
                 if time.perf_counter()>deadline:
                     raise OperationError('disarm timeout; no force-disarm attempted')
                 time.sleep(0.25)

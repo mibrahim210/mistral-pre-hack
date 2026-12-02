@@ -60,7 +60,8 @@ class MavLink:
             v = self.latest.get('AUTOPILOT_VERSION')
             if (not h or not v or now-h[0] > 3 or now-v[0] > 15
                     or v[1].vendor_id != 0 or v[1].product_id != 0):
-                raise IdentityError('fresh SITL identity required (vendor_id=0, product_id=0)')
+                raise IdentityError('fresh SITL identity required (vendor_id=0, product_id=0); '
+                    f'heartbeat_age_s={now-h[0] if h else None}, version_age_s={now-v[0] if v else None}')
             return True
 
     def _read(self):
@@ -287,8 +288,11 @@ class AirSimTruth:
                 true = [p.x_val,p.y_val,p.z_val]
                 if not all(math.isfinite(x) for x in true):
                     raise OperationError('non-finite ground truth')
-                if not s['armed']:
-                    self.ground_z = p.z_val
+                if (self.ground_z is None and not s['armed'] and s['mode'] is not None
+                        and s['relative_alt_m'] is not None and s['telemetry_age_s']<3):
+                    # Preserve the home-height reference even after landing on raised
+                    # scenery or restarting the bridge there. Separation stays horizontal.
+                    self.ground_z = p.z_val+s['relative_alt_m']
                 reported = None
                 separation = None
                 if s['lat'] is not None and s['telemetry_age_s'] is not None and s['telemetry_age_s']<3:
@@ -312,6 +316,11 @@ class AirSimTruth:
                 with self.lock:
                     self.value = (time.perf_counter(),dict(true_ned=true,reported_ned=reported,separation_m=separation))
             except Exception:
+                if client is not None:
+                    try:
+                        client.client.close()
+                    except Exception:
+                        pass
                 client = None
                 previous = None
             self.stop_event.wait(1)

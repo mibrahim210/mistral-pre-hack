@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from drone_bridge.bridge import create_app
-from drone_bridge.mav import GLITCH, IdentityError, MavLink, degrees_for_metres
+from drone_bridge.mav import AirSimTruth, GLITCH, IdentityError, MavLink, degrees_for_metres
 
 
 class FakeLink:
@@ -181,3 +181,36 @@ def test_audit_redacts_token_in_body(harness):
     assert 'test-token' not in logs
     assert '[REDACTED]' in logs
     assert any(json.loads(line)['event']=='http' for line in logs.splitlines())
+
+
+@pytest.mark.parametrize('kind',['HEARTBEAT','AUTOPILOT_VERSION'])
+def test_stale_identity_blocks_send(kind):
+    link,sends = wire_link()
+    _,message = link.latest[kind]
+    link.latest[kind] = (time.perf_counter()-20,message)
+    with pytest.raises(IdentityError):
+        link.set_mode('LAND')
+    assert not sends
+
+
+def test_raised_landing_preserves_vertical_reference(monkeypatch):
+    import airsim
+    index = [0]
+    heights = [2.5,-17.5,-1.5]
+    relative = [0,20,4]
+    client = SimpleNamespace(
+        getSettingsString=lambda:json.dumps({'OriginGeopoint':dict(Latitude=0,Longitude=0,Altitude=0)}),
+        simGetGroundTruthKinematics=lambda **kw:SimpleNamespace(
+            position=SimpleNamespace(x_val=0,y_val=0,z_val=heights[index[0]])))
+    monkeypatch.setattr(airsim,'MultirotorClient',lambda **kw:client)
+    link = SimpleNamespace(snapshot=lambda:dict(armed=index[0]==1,mode='LOITER',
+        relative_alt_m=relative[index[0]],telemetry_age_s=0,lat=0,lon=0))
+    truth = AirSimTruth(link)
+    def advance(timeout):
+        index[0] += 1
+        if index[0]==3:
+            truth.stop_event.set()
+    monkeypatch.setattr(truth.stop_event,'wait',advance)
+    truth._run()
+    assert truth.snapshot()['reported_ned'][2] == -1.5
+    assert truth.snapshot()['separation_m'] == 0
