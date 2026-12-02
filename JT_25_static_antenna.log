@@ -1,0 +1,58 @@
+     XXXX Site Information Form (site log)
+     International GNSS Service
+     See Instructions at:
+       https://files.igs.org/pub/station/general/sitelog_instr.txt
+
+0.   Form
+
+     Prepared by (full name)  : (Emma Mannfors)
+     Date Prepared            : (2026-09-01)
+     Report Type              : (NEW)
+
+
+2.   Site Location Information
+
+     City or Town             : (Bleik)
+     State or Province        : (Andøy, Nordland)
+     Country                  : (Norway)
+     Tectonic Plate           : (Eurasian)
+     Approximate Position (ITRF)
+       X coordinate (m)       : (2176375.3241641875) 
+       Y coordinate (m)       : (622779.9258127867)
+       Z coordinate (m)       : (5942950.881141253)
+       Latitude (N is +)      : (+69.275371277)
+       Longitude (E is +)     : (+15.968720136)
+       Elevation (m,ellips.)  : (41.270)   
+
+
+3.   GNSS Receiver Information
+
+3.1  Receiver Type            : (Septentrio PolaRx5)
+     Satellite System         : (GPS+GLO+GAL+BDS+QZSS+SBAS)
+
+
+4.   GNSS Antenna Information
+
+4.1  Antenna Type             : (Novatel GNSS-750) 
+
+6.   Frequency Standard
+
+6.1  Standard Type            : (EXTERNAL CESIUM)
+
+9.  Local Ongoing Conditions Possibly Affecting Computed Position
+
+9.1.1 Radio Interferences     : (Jammertest 2025)
+       Observed Degradations  : (All)
+       Effective Dates        : (2025-09-15/2025-09-19)
+       Additional Information : (Jamming, spoofing, meaconing events transmitted at Jammertest 2025. )
+
+
+11.   On-Site, Point of Contact Agency Information
+
+     Agency                   : (Testnor)
+     Mailing Address          : (Norway)
+
+
+
+
+

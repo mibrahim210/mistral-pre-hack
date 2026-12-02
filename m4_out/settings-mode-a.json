@@ -1,0 +1,20 @@
+{
+    "SettingsVersion":  1.2,
+    "SimMode":  "Multirotor",
+    "ViewMode":  "SpringArmChase",
+    "OriginGeopoint":  {
+                           "Latitude":  -35.363261,
+                           "Longitude":  149.165230,
+                           "Altitude":  583
+                       },
+    "Vehicles":  {
+                     "Drone1":  {
+                                    "VehicleType":  "ArduCopter",
+                                    "UseSerial":  false,
+                                    "LocalHostIp":  "172.17.240.1",
+                                    "UdpIp":  "172.17.244.191",
+                                    "UdpPort":  9003,
+                                    "ControlPort":  9002
+                                }
+                 }
+}

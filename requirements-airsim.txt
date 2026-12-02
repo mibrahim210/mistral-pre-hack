@@ -1,0 +1,9 @@
+airsim==1.8.1
+fastcrc==0.5.0
+lxml==6.2.1
+msgpack-python==0.5.6
+msgpack-rpc-python==0.4.1
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+pymavlink==2.4.50
+tornado==4.5.3

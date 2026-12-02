@@ -1,0 +1,30 @@
+# LibreChat config for the Forewarn copilot (sketch: check field names against your LibreChat version).
+version: 1.2.1
+cache: true
+
+endpoints:
+  custom:
+    - name: "Mistral"
+      apiKey: "${MISTRAL_API_KEY}"
+      baseURL: "https://api.mistral.ai/v1"
+      models:
+        default: ["mistral-large-latest"]   # replace with the Mistral Large 4 model ID
+        fetch: true
+      titleConvo: true
+      dropParams: ["stop", "user", "frequency_penalty", "presence_penalty"]
+  agents:
+    # Exposes agents through the Agents API (beta) used by the backend /copilot proxy.
+    # Check the exact remoteApi field names in the LibreChat docs.
+    remoteApi:
+      enabled: true
+
+# Read-only tools for the copilot. The backend's /readonly endpoints are plain REST for now;
+# an MCP wrapper (gnss-readonly) is added in the copilot step.
+# mcpServers:
+#   clickhouse:
+#     command: uvx
+#     args: ["mcp-clickhouse"]
+#     env:
+#       CLICKHOUSE_HOST: "clickhouse"
+#       CLICKHOUSE_USER: "copilot_ro"
+#       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_RO_PASSWORD}"

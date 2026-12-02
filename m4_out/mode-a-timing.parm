@@ -1,0 +1,7 @@
+# The prebuilt AirSim bridge supplies about 333 Hz IMU data. Keep all arming
+# checks enabled; run the SITL control loop below that sensor-feed limit.
+SCHED_LOOP_RATE 100
+# Match receiver output/rate and measured bridge message age (up to ~232 ms).
+SIM_GPS1_HZ 10
+GPS1_RATE_MS 100
+GPS1_DELAY_MS 200

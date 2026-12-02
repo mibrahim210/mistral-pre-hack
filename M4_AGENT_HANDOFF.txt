@@ -1,0 +1,140 @@
+M4 SIMULATOR HANDOFF — COMPLETED, MODE A SELECTED
+Updated 2 December 2026 after final checks, Europe/Paris.
+
+Workspace:
+C:\Users\mdibr\Desktop\French Defense Project\Mistral ClickHouse\mistral-pre-hack
+
+Read the FINAL Attempt 4 section of M4_SIMULATOR_NOTES.md and
+m4_out/mode_a_summary.json first. Earlier STOP/pause/pending statements in the
+history are superseded. There is NO unfinished required work or autonomous
+continuation pending. If the user asks for follow-up/rerun, continue from this
+verified state; do not reinstall everything or repeat the failed experiments.
+
+RESULT
+A1-A6 PASS for the measured simulator + ClickHouse workload. MODE A is the demo:
+prebuilt AirSim renders, ArduCopter SITL is the controller, commands use MAVLink.
+Mode B SimpleFlight is also verified; if selected call it a "scripted workflow
+demo" with no ArduPilot claims. The future forecast/Mistral/human-Approve app
+was NOT implemented in this spike. No real aircraft or GNSS/RF transmission.
+
+FINAL EVIDENCE
+- Final Mode A run: m4_out/attempt4-mode-a-run6, exit 0; 115 finite samples.
+- True horizontal drift during 30 x 0.5 m GPS-offset steps: 14.340 m.
+- End-ramp separation: fused GLOBAL_POSITION_INT 14.652 m; GPS_RAW_INT 15.209 m.
+- All 30 ramp samples actually LOITER, RC3=1500, height 19.978-20.015 m.
+- ALT_HOLD ACK accepted, ~15 ms; observed HEARTBEAT ~16 ms.
+- LAND ACK accepted, ~58 ms; observed HEARTBEAT ~59 ms.
+- These reported latencies are recorded UTC timestamp differences. Old raw
+  monotonic fields have Windows GetTickCount64 15.625 ms granularity. Final
+  sitl_check.py now uses perf_counter for future high-resolution measurements.
+- LAND contacted raised BP_DaisyTop_Rotating_536 scenery, about 4.17 m above the
+  original launch plane, became stationary and DISARMED. Do not claim a landing
+  on the original terrain plane or guaranteed obstacle avoidance under bad GPS.
+- GPS offset read back 0.0, RC override released, final armed=false.
+- Mode A 90-second sample: CPU mean 57.2%, max 95%; GPU mean 38%, max 42%;
+  ~850 MiB/8192 VRAM; viewport 29.99 FPS. Not a forecast/LLM concurrency load test.
+- m4_out/drift.png = actual Unreal red/blue trace screenshot with FPS overlay.
+- m4_out/corridor.png = actual green SimpleFlight corridor screenshot.
+- m4_out/drift_plot.png / .svg = measured-data plots, NOT simulator screenshots.
+- m4_out/drift.csv, mode_changes.json, sitl_gps_params.json = convenience copies.
+- m4_out/attempt4_final_state.json and final_docker_ps.txt = cleanup evidence.
+- M4_SIMULATOR_NOTES.md = full versions, commands, history, PASS evidence,
+  problems/fixes and final decision. M4 summary/plot scripts are in m4_out.
+
+CURRENT MACHINE STATE
+All task AirSim/SITL/MAVProxy/xterm processes are STOPPED, after verified disarm.
+ClickHouse and both original MinIO containers remain running. Final docker ps
+was at 16:40:44 Europe/Paris, ClickHouse Up 12 hours. No WSL shutdown/restart.
+Documents\AirSim\settings.json remains MODE A. Saved settings for BOTH modes:
+m4_out/settings-mode-a.json and m4_out/settings-mode-b.json.
+
+ENVIRONMENT
+AirSim v1.8.1-windows, release commit 9623514 (plain v1.8.1 is LINUX).
+Prebuilt root:
+C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor
+Launcher: <root>\AbandonedPark.exe
+Real binary: <root>\AbandonedPark\Binaries\Win64\AbandonedPark.exe
+Logs: <root>\AbandonedPark\Saved\Logs\AbandonedPark.log
+Shots: <root>\AbandonedPark\Saved\Screenshots\WindowsNoEditor
+GPU preference for the real binary is GpuPreference=2; (RTX 3070 verified).
+DirectX June 2010 runtime was installed BY THE USER. All four missing DLLs now
+load. Official Microsoft URL, signature, versions/hash are in Attempt 2/3 notes.
+Do not reinstall unnecessarily. No Unreal/AirSim compilation or Visual Studio.
+
+Windows Python 3.11.0: .venv-airsim\Scripts\python.exe. AirSim client 1.8.1,
+pymavlink 2.4.50; exact dependencies in requirements-airsim.txt. Data .venv
+is unrelated and was not modified. Workspace is not a Git repository.
+
+NEW WSL distro: Ubuntu-22.04 (22.04.5), default user ardu UID 1000, passwordless
+sudo verified. Python 3.10.12, GCC 11.4.0, MAVProxy 1.8.75, pymavlink 2.4.50.
+ArduPilot /home/ardu/ardupilot, commit ed68f4e6aa8e8657f524dfa33469372694758793.
+Wire firmware 0x04080000 = 4.8.0 development. Native build PASSED in 9m5.861s.
+Binary: /home/ardu/ardupilot/build/sitl/bin/arducopter (~6 MiB).
+Prereqs completed with DO_AP_STM_ENV=0 (no unused STM32 hardware toolchain).
+Exact Linux/Python inventories and build/install transcripts are in m4_out.
+Existing Ubuntu-18.04 remains untouched; ALWAYS explicitly select Ubuntu-22.04.
+
+NETWORK AND STARTUP
+Existing NAT, not mirrored. Last IPs: Windows 172.17.240.1, WSL 172.17.244.191.
+Rediscover with ip route show default and hostname -I inside new distro before
+rerun. Update Mode A JSON if changed. AirSim RPC TCP 41451, Windows motor-control
+UDP 9002, WSL sensor UDP 9003, Windows MAVLink UDP 14550. Actual UDP delivery was
+verified; no firewall/profile changes were necessary. Leave ClickHouse TCP
+8123/9009 and MinIO TCP 9000/9001 alone.
+
+For user-requested Mode A rerun:
+1. Copy saved Mode A settings to C:\Users\mdibr\Documents\AirSim\settings.json.
+   OriginGeopoint = -35.363261,149.165230, altitude 583. Vehicle Drone1,
+   ArduCopter, UseSerial=false, LocalHostIp Windows IP, UdpIp WSL IP,
+   UdpPort=9003, ControlPort=9002.
+2. Launch AirSim VISIBLE (-WindowStyle Normal) with -ResX=960 -ResY=900 -windowed.
+   Include -ExecCmds="t.MaxFPS 30,r.SetRes 960x900w" as in final notes.
+3. AirSim FIRST, then use the corrected saved Bash launcher:
+   wsl -d Ubuntu-22.04 -u ardu -- bash '/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh'
+   It discovers gateway, copies m4_out/mode-a-timing.parm into the new distro,
+   uses --no-rebuild --no-extra-ports --console, TOP-LEVEL --sim-address plus
+   properly quoted -A address/port string, UDP out 14550, MAVProxy --daemon.
+   Top-level address is essential: current sim_vehicle appends its default
+   127.0.0.1 after -A, overriding it otherwise. Do not use the older failed command.
+   --daemon prevents MAVProxy exiting when automation stdin closes.
+4. Allow startup GPS/EKF health to settle; do NOT bypass normal arm rejection.
+   Discovery: .\.venv-airsim\Scripts\python.exe sitl_check.py --out m4_out\new-run
+   Flight: same plus --run-sitl-flight, only when authorized by the user task.
+   Run m4_resources.ps1 -Seconds 90 concurrently in another PowerShell.
+   Use a new output directory each run. Logs must prove actual modes/RC input.
+5. For Mode B, activate its saved JSON, launch the SAME binary, run sim_check.py.
+   Its proven corridor is 60 m high (20 m takeoff check remains) to avoid trees;
+   it returns to the clear launch area before descending/landing.
+
+ESSENTIAL FIXES — DO NOT REGRESS
+- m4_out/mode-a-timing.parm: SCHED_LOOP_RATE 100, SIM_GPS1_HZ 10,
+  GPS1_RATE_MS 100, GPS1_DELAY_MS 200. These match measured bridge timing.
+  No force-arm or ARMING_CHECK disable was used. Normal arming checks passed.
+- SIM_GPS1_GLTCH_X/Y are DEGREES, Z is metres in this build. Convert intended
+  north metres using degrees(m/6378137); 15 m is ~0.0001347473 degrees.
+  Earlier exploratory degree-as-metre runs are INVALID and excluded.
+- ArduCopter AirSim getHomeGeoPoint returns NaN. Use actual server
+  getSettingsString OriginGeopoint, verify finite, preserve origin metadata.
+- LOITER/ALT_HOLD require neutral pilot throttle. Maintain RC3 override 1500
+  during those phases, release before LAND/on cleanup; actual RC/mode are logged.
+- GLOBAL_POSITION_INT is fused, not raw GPS. Both it and GPS_RAW_INT are logged.
+- msgpack Future.join() hides RPC errors: use .get() and observed state checks.
+- SimpleFlight needs spawn settling, timestamp-aware collision checks, bounded
+  landing retries and ground-contact confirmation BEFORE disarm. Never count
+  an airborne disarm/drop as a passing landing. See tested sim_check.py.
+- Fresh correctly ordered restart resolved the earlier time-backwards/RPC stall.
+- Matplotlib Axes3D/SRTM warnings did not prevent 2D plotting or successful flight.
+- Prebuilt scene shows LIGHTING NEEDS TO BE REBUILT. Do not build Unreal to fix it.
+
+PERMISSIONS FOR FOLLOW-UP
+The user authorized the bundled UE prerequisites / Microsoft-only DirectX redist,
+the one per-app GPU registry preference, NEW Ubuntu-22.04 with normal sudo user
+and any packages inside it, and if needed inbound UDP 9002-9003/14550 PRIVATE
+profile only, scoped to the app/Python. These setup steps are already done except
+firewall changes, which were unnecessary. If Windows admin/UAC is required,
+STOP and tell the user exactly what to approve. Do not broaden to Public profile.
+Never wsl --shutdown, edit .wslconfig, modify/delete Ubuntu-18.04, disable security,
+install Visual Studio, compile Unreal/AirSim, touch data .venv/datasets, or restart
+ClickHouse/MinIO/Docker. Preserve user data and unrelated processes.
+
+NO ACTIVE WORK REMAINS. Wait for the user's next requested action.

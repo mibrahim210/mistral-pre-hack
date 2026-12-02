@@ -1,0 +1,95 @@
+# SIEVAXIS Forewarn - local stack
+#   docker compose up -d                      -> ClickHouse + backend
+#   docker compose --profile copilot up -d    -> + LibreChat (copilot), MongoDB, Meilisearch
+# Runs on the host, outside Docker: AirSim (Windows, GPU), ArduPilot SITL (WSL2 Ubuntu-22.04),
+# and drone-bridge (Windows, talks to both). The backend reaches it at DRONE_BRIDGE_URL.
+# Langfuse: Langfuse Cloud (keys in .env), not self-hosted.
+# The frontend service is added when the Next.js app is in ./frontend.
+
+name: forewarn
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "8123:8123"     # HTTP (backend, scripts, Play UI)
+      - "9009:9000"     # native; host 9000 is used by MinIO
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      SQLITE_PATH: /data/approvals.db
+      HF_HOME: /models
+    ports:
+      - "8000:8000"
+    volumes:
+      - approvals-data:/data
+      - model-cache:/models
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach drone-bridge on the Windows host
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # ---- copilot profile: LibreChat + its MongoDB and Meilisearch --------------------------
+  # Check env names against the LibreChat docs for the image version you pull.
+  librechat:
+    profiles: ["copilot"]
+    image: ghcr.io/danny-avila/librechat:latest
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3080"
+      MONGO_URI: mongodb://mongodb:27017/LibreChat
+      MEILI_HOST: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+    ports:
+      - "3080:3080"
+    volumes:
+      - ./librechat/librechat.yaml:/app/librechat.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: [mongodb, meilisearch]
+
+  mongodb:
+    profiles: ["copilot"]
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+
+  meilisearch:
+    profiles: ["copilot"]
+    image: getmeili/meilisearch:v1.12
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meili-data:/meili_data
+
+volumes:
+  clickhouse-data:
+  approvals-data:
+  model-cache:
+  mongo-data:
+  meili-data:
