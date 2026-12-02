@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     drone_mode: str = "fake"          # fake | bridge
     drone_bridge_url: str = "http://host.docker.internal:8700"
+    bridge_token: str = ""
     drone_timeout_s: float = 5.0
 
     librechat_url: str = ""

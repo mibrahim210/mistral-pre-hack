@@ -30,8 +30,14 @@ async def set_mode(mode: str, proposal_id: str) -> dict:
                 "observed_ms": ack + 1.0, "error": None, "simulated": True}
     try:
         async with httpx.AsyncClient(timeout=s.drone_timeout_s) as c:
-            r = await c.post(f"{s.drone_bridge_url}/mode", json={"mode": mode, "proposal_id": proposal_id})
-            r.raise_for_status()
+            r = await c.post(f"{s.drone_bridge_url}/mode", json={"mode": mode, "proposal_id": proposal_id},
+                             headers={"X-Bridge-Token": s.bridge_token})
+            if r.status_code >= 400:
+                error = f"bridge HTTP {r.status_code}"
+                if r.status_code in (400, 401, 503):
+                    raise DroneError(error)  # bridge guarantees these precede dispatch
+                return {"sent": False, "ack_result": None, "ack_ms": None, "observed_mode": None,
+                        "observed_ms": None, "error": error}
             return r.json()
     except httpx.ConnectError as exc:          # never reached the bridge: nothing was sent
         raise DroneError(str(exc)) from exc
@@ -48,6 +54,7 @@ async def disturbance(start: bool, run_id: str = "", scenario_id: str = "") -> d
     try:
         async with httpx.AsyncClient(timeout=s.drone_timeout_s) as c:
             r = await c.post(f"{s.drone_bridge_url}{path}",
+                             headers={"X-Bridge-Token": s.bridge_token},
                              json={"run_id": run_id, "scenario_id": scenario_id})
             return r.json()
     except Exception as exc:
@@ -60,6 +67,7 @@ async def state() -> dict:
         return {"mode": "LOITER", "armed": True, "separation_m": 0.0, "simulated": True}
     try:
         async with httpx.AsyncClient(timeout=2.0) as c:
-            return (await c.get(f"{s.drone_bridge_url}/state")).json()
+            return (await c.get(f"{s.drone_bridge_url}/state",
+                                headers={"X-Bridge-Token": s.bridge_token})).json()
     except Exception as exc:
         return {"error": str(exc)}

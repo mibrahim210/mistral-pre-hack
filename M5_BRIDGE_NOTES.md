@@ -17,6 +17,12 @@ Implementation and live evidence are recorded here as each step completes.
    **HTTP 503**, detail `fresh SITL identity required (vendor_id=0, product_id=0)`.
    SITL was stopped, so this is the expected authenticated response.
    No wildcard bind, firewall prompt, rule or network profile change was needed.
+4. Backend adapter: `bridge_token` setting and header on all bridge requests.
+   HTTP 400/401/503 raise DroneError for existing dispatch_failed handling;
+   other HTTP errors return sent=false and an error. Read timeouts remain
+   conservatively sent=true / outcome unknown. Safety logic was unchanged.
+   `docker compose build backend` passed; the requested disposable-container
+   pytest command passed **26 tests** (13 existing + 13 adapter cases).
 
 ## Contract and safety
 
