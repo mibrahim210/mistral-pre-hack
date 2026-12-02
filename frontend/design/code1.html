@@ -1,0 +1,239 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIEVAXIS Forewarn — Approval Confirmation</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'header-bg': '#0E1622',
+        'on-header': '#E8ECF2',
+        'on-header-muted': '#A9B4C4',
+        'primary': '#2457C5',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#163C8F',
+        'focus-ring': '#8DB4FF',
+        'surface': '#F4F5F7',
+        'on-surface': '#101828',
+        'surface-card': '#FFFFFF',
+        'on-surface-card': '#101828',
+        'surface-inner': '#F7F8FA',
+        'on-surface-inner': '#101828',
+        'deep-ink': '#14213D',
+        'text-secondary': '#475467',
+        'border': '#E3E6EB',
+        'border-strong': '#D0D5DD',
+        'status-ok-bg': '#DCFAE6',
+        'on-status-ok': '#067647',
+        'status-warning-bg': '#FEF0C7',
+        'on-status-warning': '#B54708',
+        'status-critical-bg': '#FEE4E2',
+        'on-status-critical': '#B42318',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'card': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans"', 'sans-serif'],
+        'title': ['"IBM Plex Sans"', 'sans-serif'],
+        'body': ['"IBM Plex Sans"', 'sans-serif'],
+        'label': ['"IBM Plex Sans"', 'sans-serif'],
+        'mono': ['"IBM Plex Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-field': ['11.5px', { lineHeight: '16px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'drawer-toggle': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'drawer-toggle': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'drawer-toggle': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased min-h-[1024px] flex flex-col relative" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- BACKGROUND SHELL (MISSION CONTROL CONTEXT) -->
+  <header class="bg-header-bg text-on-header w-full" aria-hidden="true">
+    <div class="max-w-[1440px] mx-auto px-2xl pt-md flex flex-wrap items-end justify-between gap-lg">
+      <div class="flex items-center gap-md pb-md">
+        <div class="w-9 h-9 rounded-sm flex items-center justify-center shrink-0">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="2" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+          </svg>
+        </div>
+        <div>
+          <p class="font-headline text-title-md text-on-header tracking-tight leading-tight">SIEVAXIS Forewarn</p>
+          <p class="font-body text-body-sm text-on-header-muted">GNSS denial forecasting with a human gate</p>
+        </div>
+      </div>
+      <div class="flex items-end gap-xs">
+        <span class="min-h-[44px] px-lg py-sm rounded-t-md bg-primary text-on-primary font-label text-label-lg inline-flex items-center">Mission Control</span>
+        <span class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted font-label text-label-lg inline-flex items-center">Backtest</span>
+        <span class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted font-label text-label-lg inline-flex items-center">Assurance Record</span>
+        <span class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted font-label text-label-lg inline-flex items-center">System</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1440px] w-full mx-auto px-2xl py-2xl flex-1 grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-2xl pointer-events-none" aria-hidden="true">
+    <div class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-md">
+      <div class="w-full aspect-video rounded-md overflow-hidden border border-border bg-header-bg">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrDOiTMKa0C5_Bx0Bz6GAvOOlmY8PWfUuEIZItKi44XoqNwGP5-mlTz66DzCyXOy6nr8fjF5GPigcMAjZSbinzyRuMChbkRDFJL04BdJ-uWfuZIFkU22g3uwzpmjwl5K5Qe6LXWmbhyKuhEupMYB-hEcjB-6YXKFbEmCR-pLDxhLvamBJJK8lJfrbTM0J52J1UYQ5PC702TTk45o51H5dVii077c5j59-FMfxcSTubmaetu1ezoRRMP6Wg" alt class="w-full h-full object-cover">
+      </div>
+    </div>
+    <div class="bg-surface-card border border-border rounded-card p-2xl flex flex-col gap-md">
+      <div class="h-4 w-32 bg-surface-inner rounded-sm"></div>
+      <div class="h-7 w-48 bg-surface-inner rounded-sm"></div>
+      <div class="h-24 w-full bg-surface-inner rounded-md"></div>
+    </div>
+  </main>
+
+  <!-- FLAT MODAL OVERLAY SCRIM (NO GLASSMORPHISM / BLUR) -->
+  <div class="fixed inset-0 z-50 bg-header-bg/75 flex items-center justify-center p-2xl">
+    <section role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc" class="w-full max-w-[540px] bg-surface-card border border-border-strong rounded-card p-2xl flex flex-col gap-xl">
+      <!-- Modal Header -->
+      <header class="flex items-center justify-between gap-md">
+        <div class="flex flex-col gap-xs">
+          <span class="inline-flex items-center gap-xs self-start px-md py-xs rounded-full bg-status-warning-bg text-on-status-warning font-label text-label-md" data-design-text-token="label-md">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified_user</span>
+            <span>Human gate confirmation</span>
+          </span>
+          <h1 id="modal-title" class="font-headline text-headline-md text-deep-ink mt-xs" data-design-text-token="headline-md">
+            Confirm command: Approve ALT_HOLD
+          </h1>
+        </div>
+        <button id="btn-close-modal" type="button" aria-label="Close confirmation dialog" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-xs rounded-md border border-border bg-surface-card text-text-secondary hover:bg-surface-inner hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Action Restatement -->
+      <p id="modal-desc" class="font-body text-body-md text-on-surface text-pretty" data-design-text-token="body-md">
+        Approving <span class="font-mono text-mono-md text-deep-ink">ALT_HOLD</span> will instruct the autopilot to hold current barometric altitude (120 m AGL) and suspend GNSS waypoint tracking until operator override.
+      </p>
+
+      <!-- Structured Verification Details -->
+      <dl class="bg-surface-inner border border-border rounded-md p-lg grid grid-cols-1 sm:grid-cols-2 gap-lg">
+        <div class="flex flex-col gap-xs">
+          <dt class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">PROPOSED ACTION</dt>
+          <dd class="font-mono text-mono-md text-deep-ink" data-design-text-token="mono-md">ALT_HOLD</dd>
+        </div>
+
+        <div class="flex flex-col gap-xs">
+          <dt class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">TTL REMAINING</dt>
+          <dd>
+            <span class="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-status-warning-bg text-on-status-warning font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
+              <span>00:21</span>
+            </span>
+          </dd>
+        </div>
+
+        <div class="flex flex-col gap-xs">
+          <dt class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">EVIDENCE CUTOFF TIME</dt>
+          <dd class="font-mono text-mono-md text-deep-ink tabular-nums" data-design-text-token="mono-md">14:22:08.400 UTC</dd>
+        </div>
+
+        <div class="flex flex-col gap-xs">
+          <dt class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">OPERATOR</dt>
+          <dd class="font-body text-body-md text-deep-ink" data-design-text-token="body-md">E. Lindqvist (OP-04)</dd>
+        </div>
+      </dl>
+
+      <!-- Status Feedback Banner (hidden until clicked) -->
+      <div id="confirm-feedback" class="hidden rounded-md px-md py-sm bg-status-ok-bg text-on-status-ok font-label text-label-md flex items-center gap-xs" role="status">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+        <span>ALT_HOLD command dispatched and logged to Assurance Record.</span>
+      </div>
+
+      <!-- Modal Footer Actions -->
+      <footer class="flex flex-wrap items-center justify-end gap-md pt-md border-t border-border">
+        <!-- COMPONENT: button-tertiary -->
+        <button id="btn-cancel" data-component-id="button-tertiary" data-component-type="button" data-component-variant="tertiary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-surface-card border border-border-strong text-on-surface font-label text-label-lg hover:bg-surface-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg">Cancel</span>
+        </button>
+
+        <!-- COMPONENT: button-primary -->
+        <button id="btn-confirm" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+          <span data-design-text-token="label-lg">Confirm</span>
+        </button>
+      </footer>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const btnConfirm = document.getElementById('btn-confirm');
+      const feedback = document.getElementById('confirm-feedback');
+      if (btnConfirm && feedback) {
+        btnConfirm.addEventListener('click', function () {
+          feedback.classList.remove('hidden');
+          btnConfirm.disabled = true;
+          btnConfirm.classList.add('opacity-50', 'cursor-not-allowed');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

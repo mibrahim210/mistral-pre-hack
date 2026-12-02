@@ -1,0 +1,349 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIEVAXIS Forewarn — Assurance Record</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'header-bg': '#0E1622',
+        'on-header': '#E8ECF2',
+        'on-header-muted': '#A9B4C4',
+        'primary': '#2457C5',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#163C8F',
+        'focus-ring': '#8DB4FF',
+        'surface': '#F4F5F7',
+        'on-surface': '#101828',
+        'surface-card': '#FFFFFF',
+        'on-surface-card': '#101828',
+        'surface-inner': '#F7F8FA',
+        'on-surface-inner': '#101828',
+        'deep-ink': '#14213D',
+        'text-secondary': '#475467',
+        'border': '#E3E6EB',
+        'border-strong': '#D0D5DD',
+        'status-ok-bg': '#DCFAE6',
+        'on-status-ok': '#067647',
+        'status-warning-bg': '#FEF0C7',
+        'on-status-warning': '#B54708',
+        'status-critical-bg': '#FEE4E2',
+        'on-status-critical': '#B42318',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'card': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans"', 'sans-serif'],
+        'title': ['"IBM Plex Sans"', 'sans-serif'],
+        'body': ['"IBM Plex Sans"', 'sans-serif'],
+        'label': ['"IBM Plex Sans"', 'sans-serif'],
+        'mono': ['"IBM Plex Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-field': ['11.5px', { lineHeight: '16px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'drawer-toggle': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'drawer-toggle': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'drawer-toggle': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- 1. TOP HEADER BAR (MATCHES MISSION CONTROL SHELL) -->
+  <header class="bg-header-bg text-on-header w-full">
+    <div class="max-w-[1440px] mx-auto px-2xl pt-md flex flex-wrap items-end justify-between gap-lg">
+      <div class="flex items-center gap-md pb-md">
+        <div class="w-9 h-9 rounded-sm flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="2" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-headline text-title-md text-on-header tracking-tight leading-tight" data-design-text-token="title-md">
+            SIEVAXIS Forewarn
+          </h1>
+          <p class="font-body text-body-sm text-on-header-muted" data-design-text-token="body-sm">
+            GNSS denial forecasting with a human gate
+          </p>
+        </div>
+      </div>
+
+      <!-- COMPONENT: tabs-horizontal -->
+      <nav aria-label="Primary console views" data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+        <div role="tablist" class="flex items-end gap-xs">
+          <button role="tab" id="tab-mission-control" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Mission Control</span>
+          </button>
+          <button role="tab" id="tab-backtest" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Backtest</span>
+          </button>
+          <button role="tab" id="tab-assurance-record" aria-selected="true" tabindex="0" class="min-h-[44px] px-lg py-sm rounded-t-md bg-primary text-on-primary font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Assurance Record</span>
+          </button>
+          <button role="tab" id="tab-system" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">System</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 2. CONTEXT BAR -->
+  <section aria-label="Assurance record context" class="bg-surface-card border-b border-border w-full">
+    <div class="max-w-[1440px] mx-auto px-2xl py-md flex flex-wrap items-center justify-between gap-lg">
+      <div class="flex flex-wrap items-center gap-lg">
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">RUN ID</span>
+          <span class="font-mono text-mono-md text-deep-ink tabular-nums" data-design-text-token="mono-md">RUN-JT25-0914-C2</span>
+        </div>
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">RECORDED DATE</span>
+          <span class="font-mono text-mono-md text-deep-ink tabular-nums" data-design-text-token="mono-md">2025-09-18 UTC</span>
+        </div>
+        <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-status-ok-bg text-on-status-ok font-label text-label-md" data-design-text-token="label-md">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified</span>
+          <span>Chain complete · 5 verified stages</span>
+        </span>
+      </div>
+
+      <!-- Export Button -->
+      <button id="btn-export-record" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+        <span data-design-text-token="label-lg">Export assurance record</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="max-w-[1440px] w-full mx-auto px-2xl py-2xl flex flex-col gap-2xl flex-1">
+
+    <!-- Export Confirmation Notice -->
+    <div id="export-notice" class="hidden rounded-md px-lg py-md bg-status-ok-bg border border-on-status-ok text-on-status-ok font-label text-label-md flex items-center gap-sm" role="status">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+      <span>Assurance bundle prepared for RUN-JT25-0914-C2. Use the canvas Export toolbar for artifact download.</span>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-2xl items-start">
+
+      <!-- LEFT (2/3): VERTICAL AUDIT TRAIL TIMELINE -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-2xl flex flex-col gap-xl">
+        <header class="flex flex-wrap items-center justify-between gap-md">
+          <div>
+            <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">CRYPTOGRAPHICALLY LINKED AUDIT TRAIL</p>
+            <h2 class="font-headline text-headline-md text-deep-ink" data-design-text-token="headline-md">Run decision timeline</h2>
+          </div>
+          <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:06.120 → 14:22:12.080 UTC</span>
+        </header>
+
+        <ol class="flex flex-col gap-lg">
+
+          <!-- 1. Forecast -->
+          <li class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-status-warning-bg text-on-status-warning font-label text-label-md" data-design-text-token="label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">timeline</span>
+                  <span>1. Forecast</span>
+                </span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:06.120 UTC</span>
+              </div>
+              <span class="font-mono text-mono-sm text-deep-ink bg-surface-card border border-border px-sm py-xs rounded-sm" data-design-text-token="mono-sm">trace: tr-fc-88a1c04f</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+              Quantile forecaster predicted q10 C/N0 crossing the 28.0 dB-Hz safe floor at +18s horizon (current C/N0 31.4 dB-Hz, 5 of 14 satellites tracked).
+            </p>
+          </li>
+
+          <!-- 2. Proposal -->
+          <li class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-status-warning-bg text-on-status-warning font-label text-label-md" data-design-text-token="label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">smart_toy</span>
+                  <span>2. Proposal</span>
+                </span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:08.410 UTC</span>
+              </div>
+              <span class="font-mono text-mono-sm text-deep-ink bg-surface-card border border-border px-sm py-xs rounded-sm" data-design-text-token="mono-sm">trace: tr-pr-91d4e20b</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+              Agent classified interference as spoofing (confidence 0.62; +412 ns clock bias jump, 18.0 m GNSS-INS residual) and proposed <span class="font-mono text-mono-sm text-deep-ink">ALT_HOLD</span> with 25s TTL and evidence cutoff 14:22:08.400 UTC.
+            </p>
+          </li>
+
+          <!-- 3. Human decision -->
+          <li class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-status-ok-bg text-on-status-ok font-label text-label-md" data-design-text-token="label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">verified_user</span>
+                  <span>3. Human decision</span>
+                </span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:11.920 UTC</span>
+              </div>
+              <span class="font-mono text-mono-sm text-deep-ink bg-surface-card border border-border px-sm py-xs rounded-sm" data-design-text-token="mono-sm">trace: tr-hd-44b7a912</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+              Operator E. Lindqvist (OP-04) approved <span class="font-mono text-mono-sm text-deep-ink">ALT_HOLD</span> via confirmation gate with 21s TTL remaining.
+            </p>
+          </li>
+
+          <!-- 4. Command -->
+          <li class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-status-ok-bg text-on-status-ok font-label text-label-md" data-design-text-token="label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">send</span>
+                  <span>4. Command</span>
+                </span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:11.938 UTC</span>
+              </div>
+              <span class="font-mono text-mono-sm text-deep-ink bg-surface-card border border-border px-sm py-xs rounded-sm" data-design-text-token="mono-sm">trace: tr-cm-77e0f318</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+              Dispatched <span class="font-mono text-mono-sm text-deep-ink">MAV_CMD_DO_SET_MODE (ALT_HOLD)</span> to flight controller (request latency 18 ms; autopilot ACK 64 ms).
+            </p>
+          </li>
+
+          <!-- 5. Observed outcome -->
+          <li class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-status-ok-bg text-on-status-ok font-label text-label-md" data-design-text-token="label-md">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                  <span>5. Observed outcome</span>
+                </span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">14:22:12.080 UTC</span>
+              </div>
+              <span class="font-mono text-mono-sm text-deep-ink bg-surface-card border border-border px-sm py-xs rounded-sm" data-design-text-token="mono-sm">trace: tr-ob-30c9d55a</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface" data-design-text-token="body-md">
+              Autopilot telemetry confirmed <span class="font-mono text-mono-sm text-deep-ink">ALT_HOLD</span> active at 120.2 m AGL (142 ms end-to-end). Lateral corridor drift arrested at 18.0 m.
+            </p>
+          </li>
+
+        </ol>
+      </article>
+
+      <!-- RIGHT (1/3): WHAT IS REAL VS SIMULATED PANEL -->
+      <aside class="flex flex-col gap-2xl">
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-2xl flex flex-col gap-lg">
+          <header>
+            <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">PROVENANCE DISCLOSURE</p>
+            <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">What is real vs simulated</h2>
+          </header>
+
+          <div class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex items-center gap-xs">
+              <span class="material-symbols-outlined text-[18px] text-on-status-ok" aria-hidden="true">sensors</span>
+              <h3 class="font-title text-title-sm text-deep-ink" data-design-text-token="title-sm">Real (Jammertest 2025 RF data)</h3>
+            </div>
+            <ul class="flex flex-col gap-xs font-body text-body-sm text-text-secondary list-disc pl-lg">
+              <li>L1/L2 C/N0 degradation &amp; receiver SNR series</li>
+              <li>Tracked satellite count drop (14 → 5)</li>
+              <li>Ephemeris spoofing clock-bias jump (+412 ns)</li>
+              <li>EW interference onset &amp; duration timestamps</li>
+            </ul>
+          </div>
+
+          <div class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex items-center gap-xs">
+              <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">flight</span>
+              <h3 class="font-title text-title-sm text-deep-ink" data-design-text-token="title-sm">Simulated (corridor &amp; airframe)</h3>
+            </div>
+            <ul class="flex flex-col gap-xs font-body text-body-sm text-text-secondary list-disc pl-lg">
+              <li>6-DoF quadrotor dynamics &amp; baro/INS hold</li>
+              <li>Resupply corridor N-3 geometry (50 m width)</li>
+              <li>3D terrain rendering &amp; EO-01 optical feed</li>
+              <li>MAVLink command ACK &amp; mode transition latency</li>
+            </ul>
+          </div>
+
+          <div class="border-t border-border pt-md flex flex-col gap-xs">
+            <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">FROZEN GATE POLICY</span>
+            <p class="font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">
+              safe_floor = 28.0 dB-Hz · ttl = 25s · human_gate = required
+            </p>
+          </div>
+        </article>
+      </aside>
+
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const btnExport = document.getElementById('btn-export-record');
+      const notice = document.getElementById('export-notice');
+      if (btnExport && notice) {
+        btnExport.addEventListener('click', function () {
+          notice.classList.remove('hidden');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
