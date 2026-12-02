@@ -2,7 +2,11 @@
 import asyncio
 import json
 import logging
+import math
+import os
+import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,6 +64,26 @@ def _operator(token: str | None, name: str | None) -> str:
 
 
 # ------------------------------------------------------------------ status
+_BACKTEST_PATH = Path(__file__).with_name("backtest_results.json")
+
+
+def _backtest_data() -> dict:
+    return json.loads(_BACKTEST_PATH.read_text(encoding="utf-8"))
+
+
+def _langfuse_trace_url() -> str | None:
+    pid = os.environ.get("LANGFUSE_PROJECT_ID", "").strip()
+    if pid and s.langfuse_public_key and s.langfuse_secret_key:
+        return f"{s.langfuse_host.rstrip('/')}/project/{pid}/traces/{{trace_id}}"
+    return None
+
+
+def _health_settings() -> dict:
+    return {"context_s": s.forecast_context_s, "horizon_s": s.forecast_horizon_s,
+            "step_s": s.forecast_step_s, "threshold_dbhz": s.review_threshold_dbhz,
+            "ttl_s": s.proposal_ttl_s, "model": s.timestral_model}
+
+
 @app.get("/health")
 def health():
     try:
@@ -68,10 +92,42 @@ def health():
     except Exception as exc:
         ch = str(exc)
     return {"ok": True, "clickhouse": ch, "agent_mode": s.agent_mode, "drone_mode": s.drone_mode,
-            "langfuse": bool(s.langfuse_public_key), "allowed_actions": sorted(s.allowed),
-            "settings": {"context_s": s.forecast_context_s, "horizon_s": s.forecast_horizon_s,
-                         "step_s": s.forecast_step_s, "threshold_dbhz": s.review_threshold_dbhz,
-                         "ttl_s": s.proposal_ttl_s, "model": s.timestral_model}}
+            "langfuse": bool(s.langfuse_public_key), "langfuse_trace_url": _langfuse_trace_url(),
+            "operator_token_configured": bool(s.operator_token),
+            "allowed_actions": sorted(s.allowed),
+            "settings": _health_settings()}
+
+
+@app.get("/backtest")
+def backtest():
+    return _backtest_data()
+
+
+@app.get("/backtest/{scenario_id}/series")
+def backtest_series(scenario_id: str, bucket_s: int = 5):
+    sc = db.query("SELECT scenario_id FROM scenarios WHERE scenario_id = {s:String}",
+                  {"s": scenario_id})
+    if not sc:
+        raise HTTPException(404, f"unknown scenario {scenario_id}")
+    b = max(1, min(int(bucket_s), 300))
+    rows = db.query(
+        "SELECT toStartOfInterval(ts, toIntervalSecond({b:UInt32})) AS t,"
+        " avg(avg_cn0) AS cn0, avg(sat_count) AS sats, sum(no_obs) AS no_obs"
+        " FROM gnss_telemetry WHERE scenario_id = {s:String}"
+        " GROUP BY t ORDER BY t",
+        {"s": scenario_id, "b": b},
+    )
+    out = []
+    for r in rows:
+        cn0 = r.get("cn0")
+        sats = r.get("sats")
+        out.append({
+            "t": str(r["t"]),
+            "cn0": None if cn0 is None or (isinstance(cn0, float) and not math.isfinite(cn0)) else float(cn0),
+            "sats": None if sats is None or (isinstance(sats, float) and not math.isfinite(sats)) else float(sats),
+            "no_obs": int(r.get("no_obs") or 0),
+        })
+    return out
 
 
 @app.get("/scenarios")
@@ -130,6 +186,43 @@ def run_events(run_id: str):
         except Exception:
             pass
     return rows
+
+
+@app.get("/runs/{run_id}/record")
+def run_record(run_id: str):
+    rows = db.query("SELECT * FROM runs WHERE run_id = {r:String} LIMIT 1", {"r": run_id})
+    if not rows:
+        raise HTTPException(404, f"unknown run {run_id}")
+    run_row = dict(rows[0])
+    try:
+        if isinstance(run_row.get("settings"), str):
+            run_row["settings"] = json.loads(run_row["settings"])
+    except Exception:
+        pass
+    fsum = db.query(
+        "SELECT count() AS count, quantileExact(0.5)(latency_ms) AS median_latency_ms"
+        " FROM forecasts WHERE run_id = {r:String} AND step = 1",
+        {"r": run_id},
+    )
+    f_count = int(fsum[0]["count"]) if fsum else 0
+    f_med = fsum[0]["median_latency_ms"] if fsum and f_count > 0 else None
+    if isinstance(f_med, float) and not math.isfinite(f_med):
+        f_med = None
+    return {
+        "run": run_row,
+        "settings": _health_settings(),
+        "forecast_summary": {"count": f_count, "median_latency_ms": float(f_med) if f_med is not None else None},
+        "events": run_events(run_id),
+        "proposals": store.list(run_id),
+        "generated_wall": time.time(),
+        "trace_url": _langfuse_trace_url(),
+        "provenance": {
+            "real": "Jammertest 2025 receiver C/N0 and satellite counts (RINEX 1 Hz), attack windows from the test plan.",
+            "simulated": "Drone, corridor, and GPS-glitch disturbance (ArduPilot SITL + AirSim in bridge mode; acknowledgements simulated in fake mode).",
+            "drone_mode": s.drone_mode,
+            "agent_mode": s.agent_mode,
+        },
+    }
 
 
 @app.get("/runs/{run_id}/telemetry")
@@ -235,7 +328,14 @@ async def drone_state():
 @app.get("/readonly/snapshot")
 def snapshot():
     run = engine.run
-    out = {"run": run.summary() if run else None, "proposals": [], "events": []}
+    bt = _backtest_data()
+    out = {
+        "run": run.summary() if run else None,
+        "proposals": [],
+        "events": [],
+        "backtest_holdout": [r for r in bt["rows"] if r.get("split") == "holdout"],
+        "backtest_notes": bt["notes"],
+    }
     if run:
         out["proposals"] = store.list(run.run_id)[:10]
         out["events"] = run_events(run.run_id)[-40:]
