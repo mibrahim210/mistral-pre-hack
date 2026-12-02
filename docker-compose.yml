@@ -1,10 +1,9 @@
 # SIEVAXIS Forewarn - local stack
-#   docker compose up -d                      -> ClickHouse + backend
+#   docker compose up -d                      -> ClickHouse + backend + frontend (http://localhost:3000)
 #   docker compose --profile copilot up -d    -> + LibreChat (copilot), MongoDB, Meilisearch
 # Runs on the host, outside Docker: AirSim (Windows, GPU), ArduPilot SITL (WSL2 Ubuntu-22.04),
 # and drone-bridge (Windows, talks to both). The backend reaches it at DRONE_BRIDGE_URL.
 # Langfuse: Langfuse Cloud (keys in .env), not self-hosted.
-# The frontend service is added when the Next.js app is in ./frontend.
 
 name: forewarn
 
@@ -51,6 +50,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
 
   # ---- copilot profile: LibreChat + its MongoDB and Meilisearch --------------------------
   # Check env names against the LibreChat docs for the image version you pull.

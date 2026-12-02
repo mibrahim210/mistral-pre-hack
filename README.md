@@ -8,7 +8,7 @@ Every agent run is traced in Langfuse; every decision is in ClickHouse `action_e
 
 ```bash
 cp .env.example .env          # fill in keys; never commit .env
-docker compose up -d --build  # clickhouse + backend
+docker compose up -d --build  # clickhouse + backend + frontend
 docker compose --profile copilot up -d   # adds LibreChat + MongoDB + Meilisearch
 ```
 
@@ -16,7 +16,12 @@ The compose ClickHouse replaces the standalone container you used for M2. Stop t
 (it uses the same ports), then reload the data once from the repo root with the data venv:
 `python load_clickhouse.py` (it reads `CLICKHOUSE_*` from a `.env` next to the script, so keep `CLICKHOUSE_HOST=localhost` there; compose overrides the host for the backend).
 
-API docs: http://localhost:8000/docs · LibreChat: http://localhost:3080
+Web console: http://localhost:3000 · API docs: http://localhost:8000/docs · LibreChat: http://localhost:3080
+
+### Web console sign-in
+Open http://localhost:3000 and navigate to **System** (`/system`) to enter your operator name and
+`OPERATOR_TOKEN` (from `.env`). Credentials are stored in browser `sessionStorage` only and sent
+on each approval, override, or rejection decision.
 
 ### Modes for working without everything running
 | Variable | Values | Use |
