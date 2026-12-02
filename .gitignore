@@ -26,3 +26,5 @@ Spoofing/
 Unintentional_RFI/
 *.zip
 WindowsNoEditor/
+logs/
+m5_out/
