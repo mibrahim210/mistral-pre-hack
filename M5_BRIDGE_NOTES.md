@@ -80,6 +80,10 @@ the same scenario used speed 10 and start `2025-09-17T07:12:00`:
 | Error evidence | All connection attempts failed; no bridge listener |
 | Event sequence | run_started, disturbance_started (ok=false), baseline, alert_raised, proposed, approved, dispatching, dispatch_failed |
 
+Before final stop the offline run additionally logged alert_cleared, alert_raised,
+a second proposed/expired pair, and run_stopped. These later unapproved proposals
+sent nothing. The complete event lists are preserved in the final evidence files.
+
 The bridge was restarted, final /reset passed, both runs were stopped, and
 the final state before process cleanup was:
 
@@ -144,3 +148,98 @@ regressions). Backend suite: **26 passed**. No unresolved required test failure.
 Tokens are absent from this document and redacted in bridge audit payloads.
 Logs and m5_out are git-ignored; .env remains ignored. User's pre-existing
 untracked `frontend/design/code_4.html` was left untouched.
+
+## Versions measured
+
+| Component | Version |
+|---|---|
+| Windows bridge Python | 3.11.0 |
+| AirSim prebuilt / Python client | v1.8.1-windows / 1.8.1 |
+| pymavlink | 2.4.50 |
+| FastAPI / Uvicorn | 0.165.0 / 0.55.0 |
+| httpx / pytest (Windows) | 0.29.0 / 9.2.0 |
+| Starlette / Pydantic (Windows) | 1.10.0 / 2.14.4 |
+| Live SITL STATUSTEXT | ArduCopter V4.8.0-dev (ed68f4e6) |
+| Backend Python / FastAPI / httpx | 3.11.18 / 0.165.0 / 0.29.0 |
+| Backend torch / Timestral | 2.15.0+cpu / 1.0.0 |
+| Docker server / Compose | 20.10.21 / 2.13.0 |
+
+Existing SITL build, firmware and AirSim provenance are documented in the FINAL
+Attempt 4 of M4_SIMULATOR_NOTES.md. No Windows software was installed for M5.
+Only `.venv-airsim` received host pip dependencies; the temporary backend test
+container installed pytest exactly as requested and was removed automatically.
+No dataset, data venv, Ubuntu-18.04 or backend safety module was modified.
+
+## Commands used / reproduction
+
+Run from the repository root. Start the bridge once, with one worker; do not run
+sitl_check.py at the same time. Keep `.env` private and preserve the ignored audit
+database across bridge restarts for idempotence and pending restoration.
+
+```powershell
+.\.venv-airsim\Scripts\python.exe -m pip install fastapi "uvicorn[standard]" httpx pytest
+.\.venv-airsim\Scripts\python.exe -m pytest -q drone_bridge/tests
+.\.venv-airsim\Scripts\python.exe -m drone_bridge.bridge
+docker compose build backend
+docker compose run --rm --no-deps backend sh -c "pip install -q pytest && python -m pytest -q tests"
+wsl -d Ubuntu-22.04 -u ardu -- ip route show default
+wsl -d Ubuntu-22.04 -u ardu -- hostname -I
+```
+
+Visible AirSim launch (after verifying Mode A JSON addresses), followed by SITL:
+
+```powershell
+$simRoot = 'C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor'
+Start-Process -FilePath "$simRoot\AbandonedPark.exe" -WorkingDirectory $simRoot -WindowStyle Normal -ArgumentList '-ResX=960','-ResY=900','-windowed','-ExecCmds="t.MaxFPS 30,r.SetRes 960x900w"'
+# Wait for TCP 41451, THEN:
+wsl -d Ubuntu-22.04 -u ardu -- bash '/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh'
+```
+
+For container reachability, privately load the token into the shell environment
+and pass its **name**, never its value, using `docker compose exec -T -e BRIDGE_TOKEN`.
+The container's urllib request targets `http://host.docker.internal:8700/state`
+with `X-Bridge-Token: os.environ['BRIDGE_TOKEN']`; HTTPError 503 still proves
+connectivity when SITL is absent. Remove the temporary shell variable afterward.
+
+Authenticated bridge setup uses POST /prepare and GET /state. Set DRONE_MODE=bridge
+in `.env`, then `docker compose up -d --no-deps backend`; verify /health.
+POST backend /runs with `{"scenario_id":"2.1.1","speed":10}`. Poll
+/proposals?run_id=..., approve a fresh proposal with POST /proposals/{id}/approve
+and private X-Operator-Token / X-Operator-Name=ibrahim. Inspect /runs/{id}/events.
+No store writes or direct proposal insertion are used.
+
+Endpoint contract summary (all require the private bridge header):
+
+| Endpoint | Contract |
+|---|---|
+| POST /mode | mode ALT_HOLD or LAND, nonempty proposal_id; sent/ack_result/ack_ms/observed_mode/observed_ms/error; 400 on invalid mode/id |
+| POST /disturbance/start | run_id, scenario_id; ok/error, already=true when active; confirmed +0.5 m/s to 15 m |
+| POST /disturbance/stop | restore persisted original; ok/restored |
+| GET /state | SITL, mode/arm, altitude, true/reported NED, horizontal separation, disturbance, RC, STATUSTEXT, age |
+| POST /prepare | operator-only setup; normal GUIDED/arm/takeoff/observed LOITER at ~20 m |
+| POST /reset | confirmed restore, RC release, LAND, normal disarm within 60 s |
+
+Missing/wrong token returns 401. Missing/non-SITL/stale identity returns 503 before
+dispatch. A sent command with no ACK returns sent=true, ack_result=null,
+error="ack timeout". Persistent IDs forbid a second send, including after restart.
+The full contract and safety details are in drone_bridge/README.md.
+
+Cleanup used /reset and confirmed disarm before stopping task processes. AirSim
+was stopped first, then only the identified Ubuntu-22.04 task PIDs; no distro
+shutdown or broad Python/container termination. Restore DRONE_MODE=fake and run:
+
+```powershell
+docker compose up -d --no-deps backend
+docker ps
+```
+
+## Step commits
+
+| Step | Commit |
+|---|---|
+| 1 — bridge + initial 13 fake-link cases | `48730f0` |
+| 2 — private token configuration example | `1e668fa` |
+| 3 — authenticated localhost Docker reachability | `10f8157` |
+| 4 — backend token/status handling, 26 tests | `f57c5c3` |
+| 5 — live positives/negatives, 16 final bridge tests, cleanup | `d5ee3a3` |
+| 6 — complete versions, commands and evidence report | this document's final commit |
