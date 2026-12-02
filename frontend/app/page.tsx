@@ -46,9 +46,10 @@ export default function MissionControlPage() {
   const [controlBusy, setControlBusy] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const [modalAction, setModalAction] = useState<DecisionAction | null>(null);
-  const [nowWallMs, setNowWallMs] = useState<number>(() => Date.now());
+  const [nowWallMs, setNowWallMs] = useState<number | null>(null);
 
   useEffect(() => {
+    setNowWallMs(Date.now());
     const id = setInterval(() => setNowWallMs(Date.now()), 250);
     return () => clearInterval(id);
   }, []);
@@ -117,7 +118,7 @@ export default function MissionControlPage() {
   };
 
   const latestProposal: Proposal | null = proposals.length > 0 ? proposals[0] : null;
-  const nowWallS = nowWallMs / 1000;
+  const nowWallS = (nowWallMs ?? 0) / 1000;
 
   // KPI calculations
   const latestObs = run?.latest_obs ?? (telemetry.length > 0 ? telemetry[telemetry.length - 1] : null);
@@ -235,7 +236,7 @@ export default function MissionControlPage() {
               <div className="flex items-center gap-2">
                 <span className="label-field">WALL CLOCK (UTC)</span>
                 <time className="font-mono text-mono-md text-text-secondary tabular-nums">
-                  {formatUtcDateTime(nowWallMs)} UTC
+                  {nowWallMs !== null ? `${formatUtcDateTime(nowWallMs)} UTC` : "—"}
                 </time>
               </div>
             </div>
