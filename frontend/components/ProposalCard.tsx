@@ -1,0 +1,423 @@
+"use client";
+
+import Link from "next/link";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  PlaneLanding,
+  Radio,
+  ShieldAlert,
+} from "lucide-react";
+import { AgentNote, Health, Proposal, RunSummary } from "@/lib/types";
+import { formatTtl, formatUtcTime } from "@/lib/time";
+
+export type DecisionAction = "approve" | "override-land" | "reject";
+
+export function proposalStateMeta(state: string): {
+  label: string;
+  tone: "warning" | "ok" | "critical" | "neutral";
+} {
+  switch (state) {
+    case "proposed":
+      return { label: "Pending approval", tone: "warning" };
+    case "approved":
+      return { label: "Approved", tone: "warning" };
+    case "dispatching":
+      return { label: "Dispatching", tone: "warning" };
+    case "ack_accepted":
+      return { label: "ACK accepted", tone: "ok" };
+    case "mode_observed":
+      return { label: "Mode observed", tone: "ok" };
+    case "rejected":
+      return { label: "Rejected", tone: "neutral" };
+    case "expired":
+      return { label: "Expired", tone: "critical" };
+    case "dispatch_failed":
+      return { label: "Dispatch failed", tone: "critical" };
+    case "outcome_unknown":
+      return { label: "Outcome unknown", tone: "critical" };
+    case "ack_rejected":
+      return { label: "Autopilot rejected", tone: "critical" };
+    default:
+      return { label: state, tone: "neutral" };
+  }
+}
+
+interface ProposalCardProps {
+  proposal: Proposal | null;
+  run: RunSummary | null;
+  health: Health | null;
+  nowWallS: number;
+  operatorSignedIn: boolean;
+  lastAgentNote: AgentNote | null;
+  onChooseDecision: (action: DecisionAction) => void;
+}
+
+export function ProposalCard({
+  proposal,
+  run,
+  health,
+  nowWallS,
+  operatorSignedIn,
+  lastAgentNote,
+  onChooseDecision,
+}: ProposalCardProps) {
+  const threshold = health?.settings.threshold_dbhz ?? 22.0;
+  const horizonS = health?.settings.horizon_s ?? 60;
+
+  if (!proposal) {
+    return (
+      <article
+        className="bg-surface-card border-2 border-primary rounded-card p-6 flex flex-col gap-4"
+        data-testid="agent-proposal-card"
+      >
+        <header className="flex items-center justify-between gap-2">
+          <div>
+            <p className="label-field">HUMAN-GATED ACTION</p>
+            <h2 className="font-headline text-headline-md text-deep-ink">
+              Agent proposal
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-inner border border-border text-text-secondary font-label text-label-md">
+            <Radio className="w-4 h-4" aria-hidden="true" />
+            <span>Standby</span>
+          </span>
+        </header>
+
+        <div className="bg-surface-inner border border-border rounded-md p-4 flex flex-col gap-2">
+          <p className="font-body text-body-md text-on-surface">
+            No proposal issued for this run yet.
+          </p>
+          <p className="font-body text-body-sm text-text-secondary">
+            The agent proposes an action only after 2 consecutive forecasts with
+            q10 below the {threshold.toFixed(1)} dB-Hz alert threshold within{" "}
+            {horizonS} s, or 10 s of consecutive signal loss. No command is ever
+            sent without explicit operator approval.
+          </p>
+        </div>
+
+        {lastAgentNote && (
+          <div
+            className={`rounded-md p-3 border font-body text-body-sm ${
+              lastAgentNote.error
+                ? "bg-status-critical-bg border-on-status-critical/30 text-on-status-critical"
+                : "bg-surface-inner border-border text-deep-ink"
+            }`}
+          >
+            {lastAgentNote.error ? (
+              <span>Agent error: {lastAgentNote.error}</span>
+            ) : (
+              <span>
+                Agent chose NONE:{" "}
+                {lastAgentNote.decision?.rationale || "No action recommended."}
+              </span>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  const meta = proposalStateMeta(proposal.state);
+  const ttlLeft = Math.max(0, proposal.expires_wall - nowWallS);
+  const isProposed = proposal.state === "proposed";
+  const ttlZero = ttlLeft <= 0;
+  const buttonsDisabled = ttlZero || !operatorSignedIn;
+
+  const badgeToneClass =
+    meta.tone === "ok"
+      ? "bg-status-ok-bg text-on-status-ok"
+      : meta.tone === "warning"
+        ? "bg-status-warning-bg text-on-status-warning"
+        : meta.tone === "critical"
+          ? "bg-status-critical-bg text-on-status-critical"
+          : "bg-surface-inner border border-border text-text-secondary";
+
+  const ev = proposal.evidence || {};
+  const cutoffStr = ev.evidence_cutoff
+    ? `${formatUtcTime(ev.evidence_cutoff, false)} GPS`
+    : "—";
+  const evThreshold = ev.threshold_dbhz ?? threshold;
+  const evHorizon = ev.forecast?.horizon_s ?? horizonS;
+
+  const evidenceRows: { text: string; time: string }[] = [];
+  if (ev.trigger === "forecast") {
+    const q10Min =
+      typeof ev.forecast?.q10_min === "number"
+        ? ev.forecast.q10_min.toFixed(1)
+        : "—";
+    evidenceRows.push({
+      text: `Forecast q10 minimum ${q10Min} dB-Hz below the ${evThreshold.toFixed(1)} dB-Hz threshold within ${evHorizon} s (2 forecasts in a row)`,
+      time: cutoffStr,
+    });
+  } else if (ev.trigger === "signal_loss") {
+    evidenceRows.push({
+      text: "No usable C/N0 for 10 s or more (loss-of-signal rule, added after the backtest)",
+      time: cutoffStr,
+    });
+  }
+
+  if (ev.last_60s && ev.last_60s.cn0_mean_60s !== null) {
+    const baseCn0 =
+      typeof ev.baseline?.cn0 === "number"
+        ? `${ev.baseline.cn0.toFixed(1)} dB-Hz`
+        : "—";
+    evidenceRows.push({
+      text: `C/N0 mean over last 60 s: ${ev.last_60s.cn0_mean_60s.toFixed(1)} dB-Hz (baseline ${baseCn0})`,
+      time: cutoffStr,
+    });
+  }
+
+  if (ev.last_60s && ev.last_60s.sats_min_60s !== null) {
+    const baseSats =
+      typeof ev.baseline?.sats === "number"
+        ? ev.baseline.sats.toFixed(0)
+        : "—";
+    evidenceRows.push({
+      text: `Minimum satellites over last 60 s: ${ev.last_60s.sats_min_60s.toFixed(0)} (baseline ${baseSats})`,
+      time: cutoffStr,
+    });
+  }
+
+  if (ev.last_60s && (ev.last_60s.no_obs_s_60s ?? 0) > 0) {
+    evidenceRows.push({
+      text: `No-observation seconds in last 60 s: ${ev.last_60s.no_obs_s_60s!.toFixed(0)} s`,
+      time: cutoffStr,
+    });
+  }
+
+  if (ev.capture_suspected) {
+    evidenceRows.push({
+      text: "Capture flag active (elevated C/N0 on ≤5 satellites)",
+      time: cutoffStr,
+    });
+  }
+
+  const alertMatchesEpisode =
+    Boolean(run?.alert_active) && run?.episode === proposal.episode;
+
+  const traceTemplate = health?.langfuse_trace_url;
+  const traceHref =
+    traceTemplate && proposal.trace_id
+      ? traceTemplate.replace("{trace_id}", encodeURIComponent(proposal.trace_id))
+      : null;
+
+  return (
+    <article
+      className="bg-surface-card border-2 border-primary rounded-card p-6 flex flex-col gap-4"
+      data-testid="agent-proposal-card"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="label-field">HUMAN-GATED ACTION</p>
+          <h2 className="font-headline text-headline-md text-deep-ink">
+            Agent proposal
+          </h2>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            role="status"
+            data-testid="proposal-status-badge"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-label text-label-md ${badgeToneClass}`}
+          >
+            {meta.tone === "ok" ? (
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            ) : meta.tone === "critical" ? (
+              <AlertCircle className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Clock className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>{meta.label}</span>
+          </span>
+          {isProposed && (
+            <span
+              data-testid="proposal-ttl"
+              className={`font-mono text-mono-sm px-2 py-1 rounded-sm border tabular-nums ${
+                ttlLeft <= 10
+                  ? "bg-status-critical-bg border-on-status-critical/40 text-on-status-critical"
+                  : "bg-surface-inner border-border text-deep-ink"
+              }`}
+            >
+              TTL {formatTtl(ttlLeft)}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Proposed action & rationale */}
+      <div className="bg-surface-inner border border-border rounded-md p-4 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-title text-title-sm text-on-status-critical">
+            <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {proposal.origin === "operator_override"
+                ? "Operator override"
+                : "Interference alert"}
+            </span>
+          </span>
+          <span
+            className="font-mono text-mono-sm text-text-secondary tabular-nums underline decoration-dotted cursor-help"
+            title="Self-reported by the model; experimental and uncalibrated."
+          >
+            Suggested type: {proposal.suggested_type || "unknown"} (confidence{" "}
+            {typeof proposal.type_confidence === "number"
+              ? proposal.type_confidence.toFixed(2)
+              : "—"}
+            , experimental)
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-3">
+            <span className="label-field">PROPOSED ACTION</span>
+            <span
+              data-testid="proposal-action"
+              className="inline-flex items-center px-3 py-1 rounded-sm bg-primary text-on-primary font-mono text-mono-md"
+            >
+              {proposal.action}
+            </span>
+          </div>
+          <span className="font-mono text-mono-sm text-text-secondary">
+            {proposal.id}
+          </span>
+        </div>
+
+        <p className="font-body text-body-sm text-on-surface-inner text-pretty">
+          {proposal.rationale || "No rationale provided."}
+        </p>
+      </div>
+
+      {/* Evidence list */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="label-field">SUPPORTING EVIDENCE</span>
+          <span className="font-mono text-mono-sm text-text-secondary tabular-nums">
+            Evidence cutoff: {cutoffStr}
+          </span>
+        </div>
+        <ul className="bg-surface-inner border border-border rounded-md divide-y divide-border">
+          {evidenceRows.length === 0 ? (
+            <li className="px-3 py-2 font-body text-body-sm text-text-secondary">
+              No structured evidence fields attached.
+            </li>
+          ) : (
+            evidenceRows.map((row, idx) => (
+              <li
+                key={idx}
+                className="px-3 py-2 flex items-center justify-between gap-3"
+              >
+                <span className="font-body text-body-sm text-on-surface">
+                  {row.text}
+                </span>
+                <span className="font-mono text-mono-sm text-text-secondary tabular-nums shrink-0">
+                  {row.time}
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
+      </div>
+
+      {/* Trace & Alert Episode Status */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-body-sm">
+        <div>
+          {traceHref ? (
+            <a
+              href={traceHref}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 min-h-[44px] text-primary hover:text-primary-hover font-label text-label-lg underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-sm px-1"
+            >
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
+              <span>View trace in Langfuse</span>
+            </a>
+          ) : proposal.trace_id ? (
+            <span className="font-mono text-mono-sm text-text-secondary">
+              Trace: {proposal.trace_id}
+            </span>
+          ) : (
+            <span className="font-body text-body-sm text-text-secondary">
+              Langfuse tracing off
+            </span>
+          )}
+        </div>
+
+        <span
+          className={`font-mono text-mono-sm ${
+            alertMatchesEpisode
+              ? "text-on-status-warning"
+              : "text-on-status-critical font-medium"
+          }`}
+        >
+          {alertMatchesEpisode
+            ? `alert episode ${proposal.episode} active`
+            : "alert cleared: approval will be refused"}
+        </span>
+      </div>
+
+      {/* Last agent note if any */}
+      {lastAgentNote && (
+        <div className="rounded-md px-3 py-2 bg-surface-inner border border-border font-body text-body-sm text-text-secondary">
+          {lastAgentNote.error
+            ? `Latest agent note: error — ${lastAgentNote.error}`
+            : `Latest agent note: NONE — ${lastAgentNote.decision?.rationale || ""}`}
+        </div>
+      )}
+
+      {/* Operator Gate Buttons (ONLY while state === "proposed") */}
+      {isProposed && (
+        <footer className="flex flex-col gap-2 pt-3 border-t border-border">
+          {!operatorSignedIn && (
+            <p className="font-body text-body-sm text-on-status-warning">
+              Operator sign-in required to decide.{" "}
+              <Link
+                href="/system"
+                className="underline font-medium text-primary hover:text-primary-hover"
+                data-testid="signin-link-in-proposal"
+              >
+                Sign in on System page
+              </Link>
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={buttonsDisabled}
+              onClick={() => onChooseDecision("approve")}
+              data-testid="btn-approve"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
+            >
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>Approve {proposal.action}</span>
+            </button>
+
+            {proposal.action !== "LAND" && (
+              <button
+                type="button"
+                disabled={buttonsDisabled}
+                onClick={() => onChooseDecision("override-land")}
+                data-testid="btn-override-land"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-deep-ink text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
+              >
+                <PlaneLanding className="w-4 h-4" aria-hidden="true" />
+                <span>Override: LAND</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={buttonsDisabled}
+              onClick={() => onChooseDecision("reject")}
+              data-testid="btn-reject"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-surface-card border border-border-strong text-on-surface font-label text-label-lg hover:bg-surface-inner disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
+            >
+              <span>Reject — continue mission</span>
+            </button>
+          </div>
+        </footer>
+      )}
+    </article>
+  );
+}

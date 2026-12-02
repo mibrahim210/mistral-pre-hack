@@ -28,3 +28,6 @@ Unintentional_RFI/
 WindowsNoEditor/
 logs/
 m5_out/
+m6_out/
+frontend/playwright-report/
+frontend/test-results/
