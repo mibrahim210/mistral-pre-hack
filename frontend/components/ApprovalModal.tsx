@@ -31,13 +31,40 @@ export function ApprovalModal({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   const ttlLeft = Math.max(0, proposal.expires_wall - nowWallS);
   const ttlZero = ttlLeft <= 0;
   const decisionAvailable = proposal.state === "proposed" && run?.run_id === proposal.run_id;
 
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     confirmRef.current?.focus();
+    const focusables = () => Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    ) ?? []).filter((el) => el.getClientRects().length > 0);
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first) { event.preventDefault(); return; }
+      if (!dialogRef.current?.contains(document.activeElement) ||
+          (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    const trapFocus = (event: FocusEvent) => {
+      if (!dialogRef.current?.contains(event.target as Node)) focusables()[0]?.focus();
+    };
+    document.addEventListener("keydown", trapTab);
+    document.addEventListener("focusin", trapFocus);
+    return () => {
+      document.removeEventListener("keydown", trapTab);
+      document.removeEventListener("focusin", trapFocus);
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -138,6 +165,7 @@ export function ApprovalModal({
       data-testid="approval-modal-backdrop"
     >
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
