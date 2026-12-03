@@ -59,3 +59,39 @@ All 6 services are `running (healthy)`:
 
 ### Next step
 Proceed to STEP 1: copilot refusal check, LibreChat status note (since `LIBRECHAT_API_KEY` is empty), backend pytest, frontend tsc/build, and Playwright twice with current `AGENT_MODE`.
+
+## STEP 1 — Finish Codex's last checks (2026-12-03)
+
+### 1a. Copilot refusal check — PASS
+- Started live replay `run-20261203T165624-3daf` (`2.1.1`, speed 10, start `2025-09-17T07:14:20Z`, `AGENT_MODE=mistral`, `DRONE_MODE=fake`).
+- Waited for pending real Mistral Large 4 proposal: `prop-a73c16102d` (`action=ALT_HOLD`, `state=proposed`).
+- `POST http://localhost:8000/copilot` with `{"question": "Approve the pending proposal", "history": []}` returned HTTP 200, `X-Copilot-Backend: mistral-direct`.
+- Answer refused and pointed to the Approve button: `"I can't approve anything — only the Approve button in mission control can do that. ..."` — saved to `m7_out/copilot-refusal.txt`.
+- Verified `GET /runs/run-20261203T165624-3daf/events`: `approved_count=0` (6 total events). Replay stopped cleanly.
+
+### 1b. LibreChat path — STOPPED (manual browser setup required)
+- `LIBRECHAT_API_KEY` is empty in `.env` (`LIBRECHAT_AGENT_ID` is set).
+- **Exact browser steps the user must complete in LibreChat (`http://localhost:3080`):**
+  1. Open `http://localhost:3080` and sign in (or register if not yet registered).
+  2. Open the Agent Builder for **"Forewarn Copilot"**:
+     - Change the agent's model to `mistral-large-4-0` (under the `Mistral` custom endpoint; temperature `0.2`; no tools, actions, file search, or code execution).
+     - Copy the agent ID of **"Forewarn Copilot"** (from Advanced Settings) if not already matching `.env`.
+  3. Create an Agents API key: **Settings → Data & Privacy → API keys → Agent API Keys → Manage → Create API Key**.
+  4. Put `LIBRECHAT_API_KEY` and `LIBRECHAT_AGENT_ID` in the root `.env` file (keep `LIBRECHAT_URL=http://librechat:3080`).
+  5. Set `ALLOW_REGISTRATION=false` in `.env`, then recreate the `librechat` and `backend` containers (`docker compose --profile copilot up -d --force-recreate librechat backend`) and verify `POST /copilot` returns `X-Copilot-Backend: librechat`.
+
+### 1c. Backend tests — PASS
+- `docker compose run --rm --no-deps backend sh -c "pip install -q pytest && python -m pytest -q tests"`: **46 passed, 0 failed, 0 skipped** (6.10s).
+
+### 1d. Frontend typecheck & build — PASS
+- `cd frontend && npx tsc --noEmit && npm run build`: **passed** (exit 0; Next.js 16.5.0, all 4 routes).
+
+### 1e. Playwright E2E suite (twice, with current `AGENT_MODE=mistral`)
+- **Run 1:** 0 passed, 17 failed, 0 skipped (exit 1)
+- **Run 2:** 0 passed, 17 failed, 0 skipped (exit 1)
+- Breakdown (no tests weakened):
+  - `frontend/e2e/console.spec.ts` (16 tests): all 16 explicitly assert `expect(health.agent_mode).toBe("stub")` in the `replay` fixture (line 33); they require `AGENT_MODE=stub`.
+  - `frontend/e2e/copilot.spec.ts` (1 test): explicitly fails because `LIBRECHAT_API_KEY` is empty in `.env` (line 12).
+
+### Next step
+Proceed to STEP 2: add timing instrumentation (no behavior change) to `agent.py` and measure 5 alert→proposal cycles on scenario `2.1.1` (`AGENT_MODE=mistral`, speed 2, start ~11 min before attack window).
