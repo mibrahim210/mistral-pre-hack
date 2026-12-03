@@ -150,3 +150,17 @@ Proceed to STEP 4: show live drafting state on `ProposalCard`, show `alert → p
 
 ### Next step
 Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to `m7_out/`, verify final state (no replay running, `DRONE_MODE=fake`, all services healthy), and commit.
+
+## STEP 5 — Hand-off (2026-12-03)
+
+- Updated `M7_LIBRECHAT_NOTES.md` with SDK versions and rationale (`mistralai 2.10.1` for `reasoning_effort`, `langfuse 4.18.0` + `_TraceCompat` for Cloud compatibility, `MISTRAL_SDK_TELEMETRY=false`), Large 4 chunked-content handling (`text_of()`), full 5-cycle latency comparison table (baseline vs lazy client reuse, plus why `max_tokens` was omitted), copilot refusal evidence (`m7_out/copilot-refusal.txt`), LibreChat status and remaining manual browser steps, and exact test counts.
+- Captured and visually inspected all 4 live screenshots in `m7_out/` (git-ignored) from run `run-20261203T172802-40ef` (`AGENT_MODE=mistral`, `DRONE_MODE=fake`):
+  - `m7_out/proposal-drafting.png` (`Alert raised at 07:15:40 GPS · agent drafting proposal… 2.3 s`)
+  - `m7_out/proposal-pending-large4.png` (`prop-45c56c2388`, real Mistral Large 4 rationale, Langfuse trace link)
+  - `m7_out/copilot-answer.png` (`via Mistral (fallback)` label + real answer citing `prop-45c56c2388`)
+  - `m7_out/assurance-record-latency.png` (`alert → proposal: 20.0 s (wall clock)` + ClickHouse event log)
+- Final state verified:
+  - No replay running (`run-20261203T172802-40ef` status `stopped`).
+  - `/health`: `ok=true`, `clickhouse=true`, `agent_mode="mistral"`, `drone_mode="fake"`, `langfuse=true`.
+  - All 6 Docker services healthy (`backend`, `clickhouse`, `frontend`, `librechat`, `meilisearch`, `mongodb`).
+  - Protected files (`store.py`, `executor.py`, `alerts.py`, `engine.py`, `drone.py`, `drone_bridge/`) have zero diff vs `ba3f1f9`.
