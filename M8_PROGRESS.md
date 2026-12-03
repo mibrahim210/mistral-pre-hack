@@ -97,3 +97,11 @@
 
 ### 4. Final state
 - `AGENT_MODE=mistral`, `DRONE_MODE=fake`, no replay running, all 6 Docker services healthy, `git status` clean.
+
+## STEP 0 — Copilot wording fix (overpowering spoofing) (2026-12-03)
+
+- Added the overpowering-spoofing wording rule to `DOMAIN BRIEF` in `backend/app/copilot.py` and `librechat/AGENT_INSTRUCTIONS.md`.
+- Rebuilt `backend`; all **60/60** backend tests pass (`3.01 s`).
+- After the user pasted the updated instructions into LibreChat, verified `"Jamming or spoofing?"` during `2.1.1` signal loss (`run-20261203T202815-b5d6`, cutoff `07:26:34` GPS, `sat_count=0`, `no_obs=1`):
+  - `HTTP 200`, `X-Copilot-Backend: librechat`, `contains_not_spoofing=False`, `contains_not_jamming=False`, `contains_overpowering_spoofing=True` → **PASS**.
+  - Saved full response to `m8_out/copilot-wording.txt`; replay stopped cleanly.
