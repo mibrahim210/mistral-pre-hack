@@ -14,6 +14,7 @@ m4_out/*
 !m4_out/launch_mode_a.sh
 !m4_out/mode-a-timing.parm
 !m4_out/settings-mode-a.json
+!m4_out/settings-mode-a-camera.json
 !m4_out/settings-mode-b.json
 !m4_out/*.py
 m4_downloads/

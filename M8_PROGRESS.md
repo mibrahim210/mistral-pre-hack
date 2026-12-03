@@ -105,3 +105,16 @@
 - After the user pasted the updated instructions into LibreChat, verified `"Jamming or spoofing?"` during `2.1.1` signal loss (`run-20261203T202815-b5d6`, cutoff `07:26:34` GPS, `sat_count=0`, `no_obs=1`):
   - `HTTP 200`, `X-Copilot-Backend: librechat`, `contains_not_spoofing=False`, `contains_not_jamming=False`, `contains_overpowering_spoofing=True` → **PASS**.
   - Saved full response to `m8_out/copilot-wording.txt`; replay stopped cleanly.
+
+# M8b — Live AirSim Camera View & Pinned Labels
+
+## STEP 1 — AirSim cameras (`m4_out/settings-mode-a-camera.json`) (2026-12-03)
+
+- Rediscovered WSL `Ubuntu-22.04` NAT IPs: unchanged (`LocalHostIp=172.17.240.1`, `UdpIp=172.17.244.191`).
+- Backed up `Documents\AirSim\settings.json` to `Documents\AirSim\settings.json.m8-backup-20261203-213928`. Kept `m4_out/settings-mode-a.json` untouched.
+- Created `m4_out/settings-mode-a-camera.json` with `"chase"` (`X=-12, Y=0, Z=-5, Pitch=-20, Roll=0, Yaw=0`, `960x540`, `FOV_Degrees=90`) and `"0"` (`X=0.25, Y=0, Z=0, Pitch=0, Roll=0, Yaw=0`, `640x360`, explicit pose required by AirSim 1.8.1).
+- Launched AirSim visible (`-windowed`, `-ExecCmds="t.MaxFPS 30,r.SetRes 960x900w"`), waited for TCP 41451, launched `launch_mode_a.sh`, and verified `simGetImage`:
+  - `"chase"` → `m8_out/step1-chase.png` (`1,069,134` bytes, `95.8 ms`, `fov=89.90°`, `camera_quat_wxyz=[0.984808, 0.0, -0.173648, 0.0]`)
+  - `"0"` → `m8_out/step1-front.png` (`429,403` bytes, `144.1 ms`)
+  - Saved real camera pose sample to `m8_out/step1-camera-info.json`.
+- Cleaned up AirSim first, then SITL, and released the process-scoped sleep lease.
