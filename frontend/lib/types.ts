@@ -53,7 +53,7 @@ export interface ForecastData {
   forecast_id?: string;
   cutoff: string;
   skipped: boolean;
-  missing: number;
+  missing?: number;
   latency_ms?: number;
   threshold?: number;
   horizon_s?: number;
@@ -79,8 +79,8 @@ export interface RunSummary {
   capture_suspected: boolean;
   baseline_cn0: number | null;
   baseline_sats: number | null;
-  forecasts_made: number;
-  forecasts_skipped: number;
+  forecasts_made?: number;
+  forecasts_skipped?: number;
   latest_forecast: ForecastData | null;
   latest_obs: TelemetryPoint | null;
 }

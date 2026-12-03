@@ -9,8 +9,8 @@ interface SignalForecastChartProps {
   latestForecast: ForecastData | null;
   thresholdDbhz: number;
   horizonS: number;
-  forecastsMade: number;
-  forecastsSkipped: number;
+  forecastsMade: number | undefined;
+  forecastsSkipped: number | undefined;
 }
 
 export function SignalForecastChart({
@@ -119,7 +119,9 @@ export function SignalForecastChart({
   let headerStatus = "waiting for first forecast";
   if (latestForecast) {
     if (latestForecast.skipped) {
-      headerStatus = `forecast skipped: ${Math.round((latestForecast.missing ?? 0) * 100)}% missing`;
+      headerStatus = typeof latestForecast.missing === "number"
+        ? `forecast skipped: ${Math.round(latestForecast.missing * 100)}% missing`
+        : "forecast skipped: missing fraction unavailable";
     } else if (crossStep !== null) {
       headerStatus = `q10 crosses ${threshold.toFixed(0)} dB-Hz at +${crossStep} s`;
     } else {
@@ -341,7 +343,7 @@ export function SignalForecastChart({
 
       <footer className="flex flex-wrap items-center justify-between gap-2 font-mono text-mono-sm text-text-secondary tabular-nums">
         <span>
-          Forecasts: {forecastsMade} made · {forecastsSkipped} skipped
+          Forecasts: {forecastsMade ?? "—"} made · {forecastsSkipped ?? "—"} skipped
         </span>
         <span>
           Latency:{" "}

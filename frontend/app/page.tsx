@@ -413,8 +413,8 @@ export default function MissionControlPage() {
               latestForecast={latestForecast}
               thresholdDbhz={health.settings.threshold_dbhz}
               horizonS={health.settings.horizon_s}
-              forecastsMade={run?.forecasts_made ?? 0}
-              forecastsSkipped={run?.forecasts_skipped ?? 0}
+              forecastsMade={run?.forecasts_made}
+              forecastsSkipped={run?.forecasts_skipped}
             /> : <p role="status" data-testid="settings-unavailable">settings unavailable</p>}
 
             <ProposalCard

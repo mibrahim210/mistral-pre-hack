@@ -57,7 +57,6 @@ function forecastRowsToData(
     run_id: runId,
     cutoff: String(latestCutoff),
     skipped: false,
-    missing: 0,
     latency_ms: Number(curve[0].latency_ms),
     threshold,
     horizon_s: curve.length,
@@ -427,9 +426,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             prev && (!msgRunId || prev.run_id === msgRunId)
               ? {
                   ...prev,
-                  forecasts_made: prev.forecasts_made + (fc.skipped ? 0 : 1),
+                  forecasts_made: prev.forecasts_made != null ? prev.forecasts_made + (fc.skipped ? 0 : 1) : undefined,
                   forecasts_skipped:
-                    prev.forecasts_skipped + (fc.skipped ? 1 : 0),
+                    prev.forecasts_skipped != null ? prev.forecasts_skipped + (fc.skipped ? 1 : 0) : undefined,
                   latest_forecast: fc,
                 }
               : prev
