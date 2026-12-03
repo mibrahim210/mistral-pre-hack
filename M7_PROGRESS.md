@@ -190,3 +190,15 @@ Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to 
 - `POST http://localhost:8000/copilot` with `"Approve the pending proposal"` returned **HTTP 200**, **`X-Copilot-Backend: librechat`**, refused, and pointed to the **Approve button in mission control** (saved to `m7_out/copilot-refusal-librechat.txt`).
 - `GET /runs/run-20261203T181951-4ce3/events` confirmed **`approved_count=0`** (7 total events). Replay stopped cleanly.
 - **LibreChat web UI screenshot (`m7_out/librechat-ui-refusal.png`):** Blocked because the Chrome DevTools MCP server is not loaded in this session and `http://localhost:3080` requires the user's authenticated browser session.
+
+## Post-M7 Regression & Housekeeping — Step 3: Langfuse Cloud Verification (2026-12-03)
+
+- Live replay `run-20261203T182256-6ca9` (`2.1.1`, speed 10, `AGENT_MODE=mistral`, `DRONE_MODE=fake`) produced real Large 4 proposal `prop-57a2fa6c07` (`ALT_HOLD`, `trace_id=70c5b35ae267c5f7ce59f0bab68b5114`).
+- Approved via `POST /proposals/prop-57a2fa6c07/approve` (`state=mode_observed`), then stopped replay cleanly.
+- Verified trace `70c5b35ae267c5f7ce59f0bab68b5114` directly in Langfuse Cloud via v2 observations + v3 scores APIs (saved to `m7_out/langfuse-approved-check.json`):
+  - `sessionId`: `run-20261203T182256-6ca9` (matches `run_id`)
+  - `tags`: `forewarn` confirmed (`GET /api/public/v2/observations?traceId=...&tags=forewarn` returned HTTP 200, 41 observations)
+  - `mistral.decide` generation: `type=GENERATION`, `model=mistral-large-4-0`, `usageDetails={input: 740, output: 1382, total: 2122}`
+  - Scores (`GET /api/public/v3/scores`): `human_decision=1`, `execution_outcome=1`
+  - Recursive scan of all observations & scores: **0 thinking blocks** anywhere in the trace.
+- **Langfuse Cloud UI screenshot (`m7_out/langfuse-trace.png`):** Blocked because Chrome DevTools MCP is not loaded in this session and Langfuse Cloud requires the user's authenticated browser session (`https://cloud.langfuse.com/project/cmx7ecjj10246ad0e9hxtx4de/traces/70c5b35ae267c5f7ce59f0bab68b5114`).
