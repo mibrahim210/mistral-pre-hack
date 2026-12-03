@@ -302,7 +302,13 @@ test("record uses this test's run, complete timeline, recorded config and JSON e
   const proposal = await activeProposal(request, replay);
   const response = await request.post(`${API}/proposals/${proposal.id}/approve`, { headers: headers() });
   expect(response.ok()).toBe(true);
+  const loadedRecord = page.waitForResponse((response) =>
+    response.request().method() === "GET" &&
+    response.url() === `${API}/runs/${replay.run_id}/record` && response.ok());
   await page.goto(`/record?run=${replay.run_id}`);
+  await (await loadedRecord).finished();
+  await expect(page.getByTestId("record-run-select")).toHaveValue(replay.run_id);
+  await expect(page.getByTestId("record-timelines")).toContainText(proposal.id);
   await expect(page.getByTestId("chain-status-badge")).toContainText("Chain complete");
   await expect(page.getByTestId("record-timelines")).toContainText("1. Forecast / alert");
   await expect(page.getByTestId("record-timelines")).toContainText("5. Observed outcome");

@@ -1,0 +1,171 @@
+# M8 demo recording runbook
+
+**Recording gate is closed.** Read `VERIFY_M8.md`: the historical final ramp stopped at 2.5 m, three new AirSim executions crashed, and OBS NVENC failed initialization. Resolve those failures and obtain complete live A/B evidence before using numerical displacement claims. This runbook is a recovery/rehearsal procedure, not a readiness certificate.
+
+## Configuration
+
+Run PowerShell from `C:\Users\mdibr\Desktop\French Defense Project\Mistral ClickHouse\mistral-pre-hack`. Preserve `.env`, `logs/bridge-state.db`, and all Docker volumes. Never use `docker compose down -v`, delete databases, display `.env`, or put credentials into command arguments, screenshots, traces, or recording overlays.
+
+Required non-secret `.env` values for live rehearsal:
+
+```dotenv
+DRONE_MODE=bridge
+AGENT_MODE=mistral
+MISTRAL_MODEL=mistral-large-4-0
+DRONE_BRIDGE_URL=http://host.docker.internal:8700
+OMP_NUM_THREADS=2
+MKL_NUM_THREADS=2
+BRIDGE_SCENE_YAW_DEG=0
+BRIDGE_SCENE_FOG=0.08
+BRIDGE_SCENE_DUST=0.05
+BRIDGE_SCENE_TOD=on
+NEXT_PUBLIC_SIM_CAMERA=on
+NEXT_PUBLIC_API_URL=http://localhost:8000
+FORECAST_CONTEXT_S=600
+FORECAST_HORIZON_S=60
+FORECAST_STEP_S=5
+REVIEW_THRESHOLD_DBHZ=22.0
+PROPOSAL_TTL_S=30
+```
+
+The host bridge defaults to `127.0.0.1:8700`. Keep the existing working host binding; do not add firewall permissions or relax authentication. Configured secrets must exist under these names: `BRIDGE_TOKEN`, `OPERATOR_TOKEN`, `MISTRAL_API_KEY`, `CLICKHOUSE_PASSWORD`, LibreChat/Meilisearch credentials, and optional Langfuse keys. Keep their existing values private. Never copy a token into this document.
+
+Change only the two runtime mode lines without printing the file:
+
+```powershell
+@'
+from pathlib import Path
+import re
+p=Path('.env'); text=p.read_text(encoding='utf-8-sig')
+for key,value in {'DRONE_MODE':'bridge','AGENT_MODE':'mistral'}.items():
+    text=re.sub(r'(?m)^'+key+r'=.*$',key+'='+value,text)
+p.write_text(text,encoding='utf-8')
+'@ | python -
+```
+
+## Start order
+
+1. Start the six persistent services and wait for every healthcheck:
+
+   ```powershell
+   docker compose --profile copilot up -d
+   docker compose --profile copilot ps
+   Invoke-RestMethod http://localhost:8000/health |
+       Select-Object ok,clickhouse,agent_mode,drone_mode,operator_token_configured
+   ```
+
+   Backend must report `mistral` / `bridge`. Recreate it after mode changes with `docker compose up -d --no-deps backend`. Rebuild frontend only if its camera build flag changed.
+
+2. Check simulation network addresses with `wsl -d Ubuntu-22.04 -- ip route show default` and `wsl -d Ubuntu-22.04 -- hostname -I`. This verification found Windows gateway `172.17.240.1` and WSL `172.17.244.191`. They must match the camera settings' `LocalHostIp`/`UdpIp`; NAT addresses can change after WSL restarts. Use the existing camera profile:
+
+   ```powershell
+   Copy-Item -LiteralPath m4_out/settings-mode-a-camera.json `
+       -Destination "$env:USERPROFILE/Documents/AirSim/settings.json"
+   ```
+
+   Preserve the existing settings backup. The profile includes chase 960×540 / 90° and front 640×360 / pitch -35°. Do not replace it with the older front-pitch-0 profile described in the M8b-only notes.
+
+3. In a separate PowerShell terminal, start the simulator supervisor:
+
+   ```powershell
+   .\.venv-airsim\Scripts\python.exe m8_out/verify_simulator.py
+   ```
+
+   Keep that process alive throughout simulation: it owns the process-scoped sleep-prevention lease. It starts AirSim first, waits for TCP 41451, launches SITL in Ubuntu-22.04, then starts the authenticated bridge and waits for fresh verified identity/truth. It writes its process/lease state into ignored `m8_out` artifacts. Do not start a second bridge or `sitl_check.py`; they compete for MAVLink UDP 14550.
+
+   The actual simulator commands used by the supervisor are:
+
+   ```text
+   C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor\AbandonedPark.exe -windowed -ResX=960 -ResY=900 "-ExecCmds=t.MaxFPS 30,r.SetRes 960x900w"
+   wsl -d Ubuntu-22.04 -u ardu -- bash "/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh"
+   .venv-airsim\Scripts\python.exe -m drone_bridge.bridge
+   ```
+
+4. In the control terminal, load the bridge credential into a variable without displaying it, then prepare:
+
+   ```powershell
+   $demoTokenLine = Get-Content -LiteralPath .env |
+       Where-Object { $_ -match '^BRIDGE_TOKEN=' } | Select-Object -Last 1
+   $demoTokenValue = $demoTokenLine.Substring($demoTokenLine.IndexOf('=')+1).Trim().Trim('"',"'")
+   $demoBridgeHeaders = @{ 'X-Bridge-Token' = $demoTokenValue }
+   Invoke-RestMethod http://127.0.0.1:8700/prepare -Method Post `
+       -Headers $demoBridgeHeaders -ContentType application/json -Body '{}' -TimeoutSec 90
+   ```
+
+   Expect normal GUIDED → arm → 20 m takeoff → scene yaw → observed LOITER. Check `/state` with the same headers: `sitl_ok=true`, armed, fresh telemetry, roughly 20 m relative altitude, zero glitch and no active disturbance. If there is a pending restore or stale offset after a crash, call `/reset` first and wait for good estimates before preparing. Never force-arm or change arming/identity checks.
+
+## Browser and recording
+
+Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header. Return to Mission Control, set browser zoom to **80%**, press **F11**, and keep one console tab open. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
+
+After fixing the recorded NVENC initialization failure, use OBS with a dedicated scene/profile: capture the console window, output 1920×1080 at 30 FPS, H.264 NVENC, P4/P5, single-pass, look-ahead off, MKV recording (remux afterwards if needed). Disable unused capture/browser sources and preview if headroom is tight. Confirm the recording encoder is NVENC; the existing `test` profile was configured for x264 and should not be assumed suitable. Inspect OBS stats for render/encode lag, record a full 60 s with the healthy simulator and console active, and verify the resulting file's duration, dimensions, frame rate and picture. No successful recording performance has been established by this verification.
+
+If system CPU remains >95%, close unnecessary apps, keep OMP/MKL=2, avoid duplicate console/verification browsers, and trial Unreal's cap at 15–20 FPS while retaining the existing camera polling. Re-measure telemetry and actual FPS; the displayed camera updates at about 2 FPS independently of OBS's 30 FPS output. Do not use longer safety deadlines to conceal stale telemetry.
+
+## What to click and when
+
+1. Choose scenario **2.1.2**, speed **1×**, and check **Start from data start (full forecast context)**. Start replay. Confirm the running context says 2.1.2, 1× and drift 08:20:51 GPS; the disabled selects should show that same run.
+2. Show the early baseline and explain that receiver telemetry is real recorded data while the drone, GPS glitch and scene are simulated. The data start is 08:16:20 GPS; baseline completes at 08:17:19, warning is nominally near 08:20:30, and drift is scheduled for 08:20:51. Allow about 4½ minutes from start to drift, with extra wall-time variance under load.
+3. For **Run A**, approve as soon as the pending proposal appears: click Approve, verify the modal's proposal ID/action and active alert, then Confirm. Show ACK and observed mode separately. Approval alone is not proof of mode change. Keep recording until at least 60 s after accepted disturbance start.
+4. Stop replay, call bridge `/reset`, wait for normal disarm, then `/prepare` again. Use the new prepared hover position as B's reference; do not reuse A's absolute origin.
+5. For **Run B**, repeat the same scenario/speed/start, click Reject and confirm rejection. Verify no dispatch/ACK and continued LOITER while telemetry is healthy. Continue through drift +60 s before stopping and resetting.
+
+For reproducible independent sampling rather than manual click timing, with a prepared stack and no other replay:
+
+```powershell
+node m8_out/verify_live.cjs A
+python m8_out/verify_measurements.py A
+# Archive A/B artifacts before reusing a label. Reset between runs.
+node m8_out/verify_live.cjs B
+python m8_out/verify_measurements.py B
+```
+
+The runner signs a separate local console in, makes the decision through the operator API and launches the independent `/drone/state` sampler. It does not automate the manual modal clicks. Exit 2 from the reducer means incomplete evidence; do not substitute its observed lower bounds for full-window maxima. The runner must finish/reset before another replay starts. After an interrupted runner, stop its replay, verify/reset the bridge, preserve its artifacts and close its verification browser before retrying.
+
+## Expected values and acceptance ranges
+
+| Item | Expected evidence |
+|---|---|
+| Baseline | About 37.56 dB-Hz, 22 satellites on this recorded scenario |
+| Recorded warning lead | Nominally 21 GPS seconds; wall-clock proposal lead varies with forecast and Mistral latency |
+| Agent latency | Observed legacy/live range roughly 11–31 s, with no guaranteed upper bound; warm-up has no proven improvement |
+| Approval transport | Previous observations: ACK 13.4–29.3 ms, mode observation 20.3–248.8 ms; exploratory values, not a guaranteed SLA |
+| Disturbance | Exactly 30 confirmed 0.5 m steps to 15 m, normally about 30–35 s, then hold; no `disturbance_error` |
+| Fused reported separation | May lag/differ from the raw injected GPS offset; legacy complete runs reported about 14.1–14.8 m, not independently revalidated here |
+| Physical displacement A/B | **No accepted range yet.** Require complete hover-referenced samples, maximum and +30/+60 s values from both healthy runs before writing a numerical slide |
+| Camera / WS / CPU | Live camera without fallback, no unexplained disconnects, sufficient headroom for recording; this host's ~99% live CPU fails the headroom goal |
+
+## Failure recovery
+
+- **AirSim exits / camera fallback / stale identity:** stop replay immediately. Preserve Windows Application Error and bridge logs. Do not keep a purported live take or bypass identity checks. Reset normally if fresh identity returns; otherwise stop AirSim first, then SITL and bridge. Restart in that order, restore the pending parameter through `/reset`, and re-prepare. Repeated `ucrtbase.dll / 0xc0000409` failures remain a recording blocker.
+- **Reset/prepare refused:** inspect returned status and recent STATUSTEXT privately. Wait for healthy position estimate/fresh heartbeat; perform normal reset before prepare if already armed or restoration is pending. No force-disarm, force-arm, arbitrary parameter writes, or arming-check changes.
+- **Alert cleared / expired proposal:** do not approve the stale ID. Stop/reset/prepare and start a fresh run if a repeat take is required. The server's safety refusal is expected behavior.
+- **Mistral takes >25 s:** continue showing “drafting” honestly. The proposal may arrive after drift; never claim it prevented drift onset or backdate approval. Confirm only a current, active proposal within its TTL. If absent/expired, stop and retry a fresh take after reset; do not change production policy to manufacture an earlier decision.
+- **No model/forecast activity:** verify backend health, mode and model readiness before starting a new take. Preserve cold-load/skipped-forecast evidence. Recreating backend makes the next model load cold; allow rehearsal time rather than promising a fixed proposal time.
+- **OBS encoder fails:** abort the recording test, keep logs and repair GPU/NVENC support. Do not report a configuration or a black/empty file as a 60 s performance measurement.
+
+## Cleanup and final gate
+
+Stop replay from the console and verify `/runs/current` is not running. While sensing/identity are healthy, call normal reset:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8700/reset -Method Post `
+    -Headers $demoBridgeHeaders -ContentType application/json -Body '{}' -TimeoutSec 90
+New-Item -ItemType File -Path m8_out/verify-stop -Force | Out-Null
+```
+
+The supervisor stops **AirSim first**, then SITL, then bridge, and releases its sleep lease. Check `m8_out/verify-lease.json` says `active=false`; confirm no simulation listener remains on 41451/8700. Keep bridge state/audit files even after a crash so pending restoration cannot be lost.
+
+Restore the two `.env` mode lines to `DRONE_MODE=fake`, `AGENT_MODE=mistral` using the earlier Python snippet with those values. Then:
+
+```powershell
+docker compose up -d --no-deps backend
+docker compose --profile copilot ps
+Invoke-RestMethod http://localhost:8000/health |
+    Select-Object ok,clickhouse,agent_mode,drone_mode
+Invoke-RestMethod http://localhost:8000/runs/current
+git status --short
+Remove-Variable demoTokenValue,demoTokenLine,demoBridgeHeaders -ErrorAction SilentlyContinue
+```
+
+Require six healthy services, no replay, fake/mistral modes, preserved volumes and a clean worktree. Stop OBS recording and close verification-only browser windows. A clean final stack does not override the recording blockers in `VERIFY_M8.md`.
