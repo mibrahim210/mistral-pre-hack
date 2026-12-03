@@ -64,8 +64,8 @@ class Service:
         self.camera = camera if camera is not None else AirSimCamera()
         cfg = scene_cfg or {}
         self.scene_yaw_deg = float(cfg.get('yaw_deg', 0.0))
-        self.scene_fog = float(cfg.get('fog', 0.15))
-        self.scene_dust = float(cfg.get('dust', 0.10))
+        self.scene_fog = float(cfg.get('fog', 0.08))
+        self.scene_dust = float(cfg.get('dust', 0.05))
         self.scene_tod = str(cfg.get('tod', 'on')).strip().lower() not in ('off', '0', 'false', 'no')
         self.hover_ned = None
         self.op = threading.RLock()
@@ -346,8 +346,8 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1, c
         sensing = truth if truth is not None else AirSimTruth(live)
         scfg = scene_cfg if scene_cfg is not None else {
             'yaw_deg': config.get('BRIDGE_SCENE_YAW_DEG', 0),
-            'fog': config.get('BRIDGE_SCENE_FOG', 0.15),
-            'dust': config.get('BRIDGE_SCENE_DUST', 0.10),
+            'fog': config.get('BRIDGE_SCENE_FOG', 0.08),
+            'dust': config.get('BRIDGE_SCENE_DUST', 0.05),
             'tod': config.get('BRIDGE_SCENE_TOD', 'on'),
         }
         app.state.token, app.state.audit = key,audit

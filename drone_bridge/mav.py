@@ -323,7 +323,7 @@ class AirSimTruth:
             self._scene_ops.append(('clear_ew_ring',))
         self.wake_event.set()
 
-    def apply_scene_cosmetics(self, tod_on=True, fog=0.15, dust=0.10):
+    def apply_scene_cosmetics(self, tod_on=True, fog=0.08, dust=0.05):
         with self.lock:
             self._scene_ops.append(('cosmetics_on', bool(tod_on), float(fog), float(dust)))
         self.wake_event.set()

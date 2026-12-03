@@ -203,6 +203,14 @@
 - Bridge pytest: **20 passed in 3.47 s** (19 existing + 1 new ground-corridor & trace-thickness test).
 - Verified 3 live onboard frames (`m8_out/onboard-check-{1,2,3}.png`, `640×360`): saturated red/green/cyan coverage `0.0%` on all 3 frames (threshold `≤ 10%`).
 
+## Item 3 — Atmosphere defaults & fog comparison (`drone_bridge/bridge.py`, `drone_bridge/mav.py`) (2026-12-03)
+
+- Updated defaults to `BRIDGE_SCENE_FOG=0.08`, `BRIDGE_SCENE_DUST=0.05` (keeping `BRIDGE_SCENE_YAW_DEG=0`).
+- Captured side-by-side comparison frames at yaw `0°` with ground corridor + EW ring active (`glitch_m=0.0` restored after each):
+  - `m8_out/framing-0-fogA.png` (`815,789` B) — `fog=0.15, dust=0.10`
+  - `m8_out/framing-0-fogB.png` (`828,641` B) — `fog=0.08, dust=0.05` (new default)
+
+
 
 
 
