@@ -174,6 +174,14 @@ export interface AgentNote {
   trace_id?: string;
 }
 
+export interface AlertEpisodeState {
+  run_id: string;
+  episode: number;
+  recorded_ts: string | null;
+  raised_wall_ms: number;
+  cleared: boolean;
+}
+
 export interface BacktestRow {
   run_id: string;
   scenario: string;

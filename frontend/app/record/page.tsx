@@ -14,7 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { apiJson } from "@/lib/api";
-import { formatUtcDateTime, formatUtcTime } from "@/lib/time";
+import { formatUtcDateTime, formatUtcTime, parseUtcMs } from "@/lib/time";
 import { ActionEvent, Proposal, RunListRow, RunRecord } from "@/lib/types";
 import { useLive } from "@/components/LiveProvider";
 import { EventLogTable } from "@/components/EventLogTable";
@@ -61,6 +61,13 @@ function ProposalTimeline({
   const decDetail = asObj(decisionEv);
   const ackDetail = asObj(ackEv);
   const outDetail = asObj(outcomeEv);
+
+  const alertWallMs = parseUtcMs(alertEv?.wall_ts);
+  const proposedWallMs = parseUtcMs(proposedEv?.wall_ts);
+  const alertToProposalS =
+    alertWallMs !== null && proposedWallMs !== null && proposedWallMs >= alertWallMs
+      ? (proposedWallMs - alertWallMs) / 1000
+      : null;
 
   const traceHref =
     traceUrlTemplate && proposal.trace_id
@@ -168,6 +175,14 @@ function ProposalTimeline({
             suggested type: {proposal.suggested_type || "unknown"} (experimental) ·{" "}
             {proposal.rationale || "No rationale."}
           </p>
+          {alertToProposalS !== null && (
+            <p
+              data-testid="proposal-latency"
+              className="font-mono text-mono-sm text-text-secondary tabular-nums"
+            >
+              alert → proposal: {alertToProposalS.toFixed(1)} s (wall clock)
+            </p>
+          )}
         </li>
 
         {/* 3. Human decision */}

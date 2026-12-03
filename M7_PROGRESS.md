@@ -129,3 +129,24 @@ Proceed to STEP 3: evaluate safe latency reductions (lazy module-level Mistral c
 
 ### Next step
 Proceed to STEP 4: show live drafting state on `ProposalCard`, show `alert → proposal: N.N s (wall clock)` in Assurance Record, add Playwright E2E test for delayed proposal, and run the full Playwright suite.
+
+## STEP 4 — Make the wait visible (frontend only) (2026-12-03)
+
+- **ProposalCard & LiveProvider (`frontend/lib/types.ts`, `frontend/components/LiveProvider.tsx`, `frontend/app/page.tsx`, `frontend/components/ProposalCard.tsx`):**
+  - Tracked active `alertEpisode` (`run_id`, `episode`, `recorded_ts`, `raised_wall_ms`, `cleared`) from WebSocket `alert` events and REST event hydration.
+  - Between `alert_raised` and the episode's proposal, `ProposalCard` displays:
+    `"Alert raised at <recorded GPS time> · agent drafting proposal… <live seconds>"` (updating live every 250 ms) and switches the standby pill to `Drafting…`.
+  - If `agent_error` arrives while waiting, displays the error message (`data-testid="proposal-agent-error"`).
+  - If `alert_cleared` arrives before a proposal, displays `"alert cleared before a proposal"` (`data-testid="proposal-alert-cleared"`).
+  - Once the proposal arrives for the episode, the drafting banner disappears immediately.
+- **Assurance Record (`frontend/app/record/page.tsx`):**
+  - Added `alert → proposal: N.N s (wall clock)` (`data-testid="proposal-latency"`) per proposal from `proposed.wall_ts - alert_raised.wall_ts`.
+- **E2E test (`frontend/e2e/drafting.spec.ts`):**
+  - Added 2 route-mocked tests verifying delayed proposal drafting text + advancing live seconds counter + disappearance on proposal arrival, plus `alert cleared before a proposal` and `agent_error` rendering.
+- **Verification:**
+  - `cd frontend && npx tsc --noEmit && npm run build`: **passed** (exit 0).
+  - Rebuilt and restarted Docker `frontend` container (`docker compose up -d --build frontend`): **healthy**.
+  - Full Playwright suite (`cd frontend && npx playwright test`, `AGENT_MODE=mistral`): **2 passed, 17 failed, 0 skipped** (`drafting.spec.ts` 2/2 passed; `console.spec.ts` 16/16 require `AGENT_MODE=stub`; `copilot.spec.ts` 1/1 requires `LIBRECHAT_API_KEY`).
+
+### Next step
+Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to `m7_out/`, verify final state (no replay running, `DRONE_MODE=fake`, all services healthy), and commit.

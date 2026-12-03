@@ -34,6 +34,7 @@ export default function MissionControlPage() {
     trail,
     lastAlertTs,
     lastAlertReason,
+    alertEpisode,
     lastAgentNote,
     operator,
     refreshEvents,
@@ -428,6 +429,7 @@ export default function MissionControlPage() {
               health={health}
               nowWallS={nowWallS}
               operatorSignedIn={Boolean(operator)}
+              alertEpisode={alertEpisode}
               lastAgentNote={lastAgentNote}
               onChooseDecision={(kind) => {
                 if (!latestProposal) return;

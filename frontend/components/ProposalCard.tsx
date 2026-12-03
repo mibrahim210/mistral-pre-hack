@@ -10,7 +10,7 @@ import {
   Radio,
   ShieldAlert,
 } from "lucide-react";
-import { AgentNote, Health, Proposal, RunSummary } from "@/lib/types";
+import { AgentNote, AlertEpisodeState, Health, Proposal, RunSummary } from "@/lib/types";
 import { formatTtl, formatUtcTime } from "@/lib/time";
 
 export type DecisionAction = "approve" | "override-land" | "reject";
@@ -51,6 +51,7 @@ interface ProposalCardProps {
   health: Health | null;
   nowWallS: number;
   operatorSignedIn: boolean;
+  alertEpisode?: AlertEpisodeState | null;
   lastAgentNote: AgentNote | null;
   onChooseDecision: (action: DecisionAction) => void;
 }
@@ -61,12 +62,72 @@ export function ProposalCard({
   health,
   nowWallS,
   operatorSignedIn,
+  alertEpisode = null,
   lastAgentNote,
   onChooseDecision,
 }: ProposalCardProps) {
   const threshold = health?.settings.threshold_dbhz;
   const horizonS = health?.settings.horizon_s;
   const policy = health?.settings;
+
+  const hasProposalForEpisode = Boolean(
+    alertEpisode &&
+      proposal &&
+      proposal.episode >= alertEpisode.episode &&
+      (!alertEpisode.run_id || proposal.run_id === alertEpisode.run_id)
+  );
+  const awaitingEpisodeProposal = Boolean(alertEpisode && !hasProposalForEpisode);
+  const episodeAgentNote =
+    awaitingEpisodeProposal &&
+    lastAgentNote &&
+    lastAgentNote.ts_wall * 1000 >= alertEpisode!.raised_wall_ms - 500
+      ? lastAgentNote
+      : null;
+  const alertClearedBeforeProposal =
+    awaitingEpisodeProposal &&
+    !episodeAgentNote &&
+    Boolean(
+      alertEpisode!.cleared ||
+        (run && !run.alert_active && run.episode === alertEpisode!.episode)
+    );
+  const isDrafting =
+    awaitingEpisodeProposal && !episodeAgentNote && !alertClearedBeforeProposal;
+  const draftingGpsTime = alertEpisode?.recorded_ts
+    ? `${formatUtcTime(alertEpisode.recorded_ts, false)} GPS`
+    : "—";
+  const draftingElapsedS =
+    isDrafting && alertEpisode
+      ? Math.max(0, nowWallS - alertEpisode.raised_wall_ms / 1000)
+      : 0;
+
+  const draftingBanner = isDrafting ? (
+    <div
+      role="status"
+      data-testid="proposal-drafting"
+      className="rounded-md p-3 border border-on-status-warning/40 bg-status-warning-bg text-on-status-warning font-body text-body-sm flex items-center gap-2"
+    >
+      <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+      <span>
+        Alert raised at{" "}
+        <span className="font-mono text-mono-sm tabular-nums">{draftingGpsTime}</span>
+        {" · agent drafting proposal… "}
+        <span
+          data-testid="proposal-drafting-seconds"
+          className="font-mono text-mono-sm tabular-nums font-medium"
+        >
+          {draftingElapsedS.toFixed(1)} s
+        </span>
+      </span>
+    </div>
+  ) : alertClearedBeforeProposal ? (
+    <div
+      role="status"
+      data-testid="proposal-alert-cleared"
+      className="rounded-md p-3 border border-border bg-surface-inner text-text-secondary font-body text-body-sm"
+    >
+      alert cleared before a proposal
+    </div>
+  ) : null;
 
   if (!proposal) {
     return (
@@ -81,11 +142,23 @@ export function ProposalCard({
               Agent proposal
             </h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-inner border border-border text-text-secondary font-label text-label-md">
-            <Radio className="w-4 h-4" aria-hidden="true" />
-            <span>Standby</span>
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-label text-label-md ${
+              isDrafting
+                ? "bg-status-warning-bg text-on-status-warning"
+                : "bg-surface-inner border border-border text-text-secondary"
+            }`}
+          >
+            {isDrafting ? (
+              <Clock className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Radio className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>{isDrafting ? "Drafting…" : "Standby"}</span>
           </span>
         </header>
+
+        {draftingBanner}
 
         <div className="bg-surface-inner border border-border rounded-md p-4 flex flex-col gap-2">
           <p className="font-body text-body-md text-on-surface">
@@ -101,6 +174,7 @@ export function ProposalCard({
 
         {lastAgentNote && (
           <div
+            data-testid={lastAgentNote.error ? "proposal-agent-error" : "proposal-agent-none"}
             className={`rounded-md p-3 border font-body text-body-sm ${
               lastAgentNote.error
                 ? "bg-status-critical-bg border-on-status-critical/30 text-on-status-critical"
@@ -246,6 +320,8 @@ export function ProposalCard({
           )}
         </div>
       </header>
+
+      {draftingBanner}
 
       {/* Proposed action & rationale */}
       <div className="bg-surface-inner border border-border rounded-md p-4 flex flex-col gap-2">

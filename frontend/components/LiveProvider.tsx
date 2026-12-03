@@ -9,6 +9,7 @@ import React, {
   useState,
 } from "react";
 import { apiJson, wsUrl } from "@/lib/api";
+import { parseUtcMs } from "@/lib/time";
 import {
   clearOperator,
   loadOperator,
@@ -18,6 +19,7 @@ import {
 import {
   ActionEvent,
   AgentNote,
+  AlertEpisodeState,
   DroneState,
   ForecastData,
   Health,
@@ -83,6 +85,7 @@ export interface LiveContextValue {
   trail: TrailPoint[];
   lastAlertTs: string | null;
   lastAlertReason: string | null;
+  alertEpisode: AlertEpisodeState | null;
   lastAgentNote: AgentNote | null;
   disturbanceTriggered: boolean;
   operator: OperatorSession | null;
@@ -117,6 +120,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [trail, setTrail] = useState<TrailPoint[]>([]);
   const [lastAlertTs, setLastAlertTs] = useState<string | null>(null);
   const [lastAlertReason, setLastAlertReason] = useState<string | null>(null);
+  const [alertEpisode, setAlertEpisode] = useState<AlertEpisodeState | null>(null);
   const [lastAgentNote, setLastAgentNote] = useState<AgentNote | null>(null);
   const [disturbanceTriggered, setDisturbanceTriggered] = useState(false);
   const [operator, setOperator] = useState<OperatorSession | null>(null);
@@ -155,16 +159,29 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       );
       if (runRef.current?.run_id !== runId) return;
       setEvents(evs);
-      const alertEv = [...evs].reverse().find((e) => e.event === "alert_raised");
-      if (alertEv) {
+      const alertIdx = (() => {
+        for (let i = evs.length - 1; i >= 0; i -= 1) {
+          if (evs[i].event === "alert_raised") return i;
+        }
+        return -1;
+      })();
+      if (alertIdx >= 0) {
+        const alertEv = evs[alertIdx];
         const detail =
           typeof alertEv.detail === "object" && alertEv.detail !== null
             ? (alertEv.detail as Record<string, unknown>)
             : {};
-        setLastAlertTs(
-          alertEv.recorded_ts || (detail.ts ? String(detail.ts) : null)
-        );
+        const recTs = alertEv.recorded_ts || (detail.ts ? String(detail.ts) : null);
+        setLastAlertTs(recTs);
         setLastAlertReason(detail.reason ? String(detail.reason) : null);
+        const ep = typeof detail.episode === "number" ? detail.episode : Number(detail.episode || 0);
+        const clearedAfter = evs.slice(alertIdx + 1).some((e) => e.event === "alert_cleared");
+        const wallMs = parseUtcMs(alertEv.wall_ts) ?? Date.now();
+        setAlertEpisode((prev) =>
+          prev && prev.run_id === runId && prev.episode === ep
+            ? { ...prev, recorded_ts: prev.recorded_ts || recTs, cleared: prev.cleared || clearedAfter }
+            : { run_id: runId, episode: ep, recorded_ts: recTs, raised_wall_ms: wallMs, cleared: clearedAfter }
+        );
       }
       if (evs.some((e) => e.event === "disturbance_started")) {
         setDisturbanceTriggered(true);
@@ -196,6 +213,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       setLastAgentNote(null);
       setLastAlertTs(null);
       setLastAlertReason(null);
+      setAlertEpisode(null);
       setDisturbanceTriggered(false);
       try {
         const [telem, fcRows, props, evs] = await Promise.all([
@@ -219,16 +237,31 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         setLatestForecast(fc);
         setProposals(props);
         setEvents(evs);
-        const alertEv = [...evs].reverse().find((e) => e.event === "alert_raised");
-        if (alertEv) {
+        const alertIdx = (() => {
+          for (let i = evs.length - 1; i >= 0; i -= 1) {
+            if (evs[i].event === "alert_raised") return i;
+          }
+          return -1;
+        })();
+        if (alertIdx >= 0) {
+          const alertEv = evs[alertIdx];
           const detail =
             typeof alertEv.detail === "object" && alertEv.detail !== null
               ? (alertEv.detail as Record<string, unknown>)
               : {};
-          setLastAlertTs(
-            alertEv.recorded_ts || (detail.ts ? String(detail.ts) : null)
-          );
+          const recTs = alertEv.recorded_ts || (detail.ts ? String(detail.ts) : null);
+          setLastAlertTs(recTs);
           setLastAlertReason(detail.reason ? String(detail.reason) : null);
+          const ep = typeof detail.episode === "number" ? detail.episode : Number(detail.episode || 0);
+          const clearedAfter = evs.slice(alertIdx + 1).some((e) => e.event === "alert_cleared");
+          const wallMs = parseUtcMs(alertEv.wall_ts) ?? Date.now();
+          setAlertEpisode({
+            run_id: runId,
+            episode: ep,
+            recorded_ts: recTs,
+            raised_wall_ms: wallMs,
+            cleared: clearedAfter,
+          });
         }
         setDisturbanceTriggered(
           evs.some((e) => e.event === "disturbance_started")
@@ -253,6 +286,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         setLatestForecast(null);
         setProposals([]);
         setEvents([]);
+        setAlertEpisode(null);
       }
     } catch {
       // ignore
@@ -394,6 +428,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             setLatestForecast(null);
             setProposals([]);
             setEvents([]);
+            setAlertEpisode(null);
           }
           return;
         }
@@ -473,8 +508,23 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             return prev;
           });
           if (kind === "alert_raised") {
-            setLastAlertTs(data.ts ? String(data.ts) : null);
+            const recTs = data.ts ? String(data.ts) : null;
+            const ep =
+              typeof data.episode === "number"
+                ? data.episode
+                : (runRef.current?.episode ?? 0) + 1;
+            setLastAlertTs(recTs);
             setLastAlertReason(data.reason ? String(data.reason) : null);
+            setLastAgentNote(null);
+            setAlertEpisode({
+              run_id: msgRunId || activeId || "",
+              episode: ep,
+              recorded_ts: recTs,
+              raised_wall_ms: Date.now(),
+              cleared: false,
+            });
+          } else if (kind === "alert_cleared") {
+            setAlertEpisode((prev) => (prev ? { ...prev, cleared: true } : prev));
           }
           if (activeId) scheduleEventsRefresh(activeId);
           return;
@@ -549,6 +599,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         trail,
         lastAlertTs,
         lastAlertReason,
+        alertEpisode,
         lastAgentNote,
         disturbanceTriggered,
         operator,
