@@ -14,6 +14,18 @@ from .config import get_settings
 from .tracing import observe, langfuse
 
 log = logging.getLogger("forewarn.agent")
+_mistral_client = None
+_mistral_client_key = None
+
+
+def _get_mistral_client(api_key: str):
+    global _mistral_client, _mistral_client_key
+    from mistralai.client import Mistral
+    key = (Mistral, api_key)
+    if _mistral_client is None or _mistral_client_key != key:
+        _mistral_client = Mistral(api_key=api_key)
+        _mistral_client_key = key
+    return _mistral_client
 
 SYSTEM = """You are the decision-support agent of a GNSS-interference mission console for a
 non-kinetic resupply drone. You only PROPOSE an action; a human operator approves or rejects it.
@@ -59,10 +71,9 @@ def text_of(content) -> str:
 
 @observe(name="mistral.decide", as_type="generation")
 def _call_mistral(evidence: dict) -> str:
-    from mistralai.client import Mistral
     s = get_settings()
     t_init0 = time.perf_counter()
-    client = Mistral(api_key=s.mistral_api_key)
+    client = _get_mistral_client(s.mistral_api_key)
     client_init_ms = (time.perf_counter() - t_init0) * 1000.0
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Evidence:\n" + json.dumps(evidence, default=str, indent=1)}]

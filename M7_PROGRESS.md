@@ -110,3 +110,22 @@ Proceed to STEP 2: add timing instrumentation (no behavior change) to `agent.py`
 
 ### Next step
 Proceed to STEP 3: evaluate safe latency reductions (lazy module-level Mistral client reuse; evaluate whether `max_tokens` helps without breaking JSON validity across 5 cycles).
+
+## STEP 3 — Evaluate safe latency reductions (2026-12-03)
+
+- **1. Lazy module-level Mistral client reuse (`backend/app/agent.py`):**
+  - Replaced per-call `Mistral(api_key=...)` with lazy cached `_get_mistral_client(api_key)` keyed on `(Mistral, api_key)` (safe for test monkeypatching). Rebuilt `backend`; all **54/54** backend tests pass (`3.58s`).
+  - Measured 5 cycles (`m7_out/latency-client-reuse.json`, scenario `2.1.1`, speed `2`, `AGENT_MODE=mistral`):
+    - Total alert→proposal: **median 18.601 s** (range **16.158–41.339 s**)
+    - Mistral API call: **median 18.563 s** (range **16.109–41.158 s**)
+    - Client init: **0.0 ms** on warm cycles 2–5 (down from 10.3–38.8 ms baseline; 148.6 ms one-time cold init on cycle 1)
+    - JSON validation: **median 0.051 ms** (range **0.021–0.104 ms**)
+    - Output tokens: **median 1687** (range **1481–1902**)
+  - **Result:** Client reuse eliminates per-call client instantiation cleanly (0.0 ms warm), but does not materially reduce total latency because server-side Mistral Large 4 inference (11–41 s) dominates (>99.5%).
+- **2. `max_tokens` cap — NOT applied:**
+  - Across all 10 measured cycles, `completion_tokens` was **1,453–2,317** even though the final JSON output is ~80 tokens, because Large 4 counts its internal `thinking` tokens inside `completion_tokens` even at `reasoning_effort="low"`.
+  - Any `max_tokens` cap low enough to reduce latency (<2,400) risks truncating the thinking block before the JSON text block is emitted, breaking JSON validity; any cap ≥2,500 would not trigger and would not reduce latency.
+- **Conclusion:** Neither optimization materially reduces the 11–41 s Large 4 reasoning wait. Stopping further latency optimizations here per instructions and proceeding to Step 4 to make the wait clearly visible in the UI.
+
+### Next step
+Proceed to STEP 4: show live drafting state on `ProposalCard`, show `alert → proposal: N.N s (wall clock)` in Assurance Record, add Playwright E2E test for delayed proposal, and run the full Playwright suite.
