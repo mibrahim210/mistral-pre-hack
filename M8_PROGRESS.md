@@ -56,3 +56,44 @@
   - **Clean Run 2:** **19 passed, 0 failed, 0 skipped** (`2.9 m`, exit 0) — `copilot.spec.ts` (`6.6 s`).
 - Restored `AGENT_MODE=mistral` in `.env`, recreated `backend`, confirmed `/health` reports `agent_mode=mistral`, `drone_mode=fake`.
 - Pending user action: paste `librechat/AGENT_INSTRUCTIONS.md` into **"Forewarn Copilot"** in LibreChat (`http://localhost:3080`) so we can run the 4-chip verification into `m8_out/copilot-chips.txt`, and visually confirm trace `70c5b35ae267c5f7ce59f0bab68b5114` in Langfuse Cloud UI.
+
+## M8a Follow-up Checks (2026-12-03, no code changes)
+
+### 1. Copilot chips via LibreChat (`m8_out/copilot-chips.txt`) — **8/8 PASS**
+- All 8 answers (4 idle + 4 live during `run-20261203T200245-521f`, `2.1.1`, pending proposal `prop-f223dc50f6`) returned `HTTP 200` and **`X-Copilot-Backend: librechat`**.
+- **Idle (no replay running):**
+  - `Why ALT_HOLD and not RTL?`: **PASS** (RTL flies home on estimated/spoofed position; ALT_HOLD uses barometer without GPS position control; `allowed_actions` = `ALT_HOLD`, `LAND`).
+  - `Jamming or spoofing?`: **PASS** (classification is experimental; C/N0 alone often cannot tell them apart; honestly declined to label with no signal telemetry on `latest_run`).
+  - `Held-out backtest results`: **PASS** (`2.1.2` = 21.0 s lead, 1/1; `3.3.1` = 331.0 s lead, 2/6 noisy; `q50 ≈ naive`, value is `q10` early warning).
+  - `Draft incident report`: **PASS** (cited `latest_run` `run-20261203T193331-9af5` + timestamps and honestly reported `proposals: []` with no fabricated proposal ID).
+- **Live (`run-20261203T200245-521f`, `prop-f223dc50f6`):**
+  - `Why ALT_HOLD and not RTL?`: **PASS**
+  - `Jamming or spoofing?`: **PASS**
+  - `Held-out backtest results`: **PASS**
+  - `Draft incident report`: **PASS** (cited `run-20261203T200245-521f`, `prop-f223dc50f6`, GPS & wall timestamps).
+
+### 2. Demo timing on scenario `2.1.2` (`drift_start = 2025-09-17 08:20:51` GPS, `start = data_start = 08:16:20` GPS)
+- **2a (`AGENT_MODE=stub`, `DRONE_MODE=fake`, speed 5, `run-20261203T200533-3245`):**
+  - `baseline`: `08:17:19` GPS
+  - `alert_raised`: `08:20:30` GPS
+  - `proposed`: `08:20:38` GPS
+  - `disturbance_started`: `08:20:51` GPS
+  - **Recorded lead (`disturbance_started - alert_raised`):** **`21.0 s`** (`alert_raised < proposed < disturbance_started`).
+- **2b (`AGENT_MODE=mistral`, `DRONE_MODE=fake`, speed 1, `run-20261203T201449-7790`):**
+  - `baseline`: `08:17:19` GPS
+  - `alert_raised`: `08:20:30` GPS (wall `20:19:00.332` UTC)
+  - `proposed` (`prop-c07c1d6950`): `08:20:30` GPS (wall `20:19:17.231` UTC) → **alert → proposal wall clock: `16.9 s`** (`16.899 s`)
+  - `disturbance_started`: `08:20:51` GPS (wall `20:19:20.847` UTC)
+  - `expired`: wall `20:19:47.234` UTC (left pending until natural 30 s TTL expiry)
+  - **Recorded lead:** **`21.0 s`**
+  - **Proposal arrived BEFORE drift started:** **YES** (`3.6 s` ahead in wall clock; `21.0 s` ahead in recorded GPS time).
+
+### 3. Evidence quality & Langfuse trace on `run-20261203T201449-7790` (`m8_out/langfuse-demo-run.json`)
+- **Baseline:** `baseline.cn0 = 37.56 dB-Hz` (well above 30 dB-Hz), `baseline.sats = 22.0`; baseline window `08:16:20–08:17:19` GPS is well before `window_start = 08:20:18` GPS.
+- **Langfuse trace `d3ae4991b3f6fea265fd829eeb48ca95`:**
+  - `session_matches_run_id: true`, `verified_tags: ["forewarn", "forecast"]`, `thinking_hits: []`
+  - `mistral.decide`: `model = "mistral-large-4-0"`, `usageDetails = {input: 810, output: 1624, total: 2434}`
+  - `suggested_type = "unknown"` (follows honesty rule: `capture_suspected=false`, `no_obs_s_60s=0`, `sats_min_60s=7`), `type_confidence = 0.6`, `action = "ALT_HOLD"`.
+
+### 4. Final state
+- `AGENT_MODE=mistral`, `DRONE_MODE=fake`, no replay running, all 6 Docker services healthy, `git status` clean.
