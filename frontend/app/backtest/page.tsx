@@ -305,7 +305,8 @@ export default function BacktestPage() {
                 `/backtest/${encodeURIComponent(sid)}/series?bucket_s=5`
               );
               return [sid, s] as const;
-            } catch {
+            } catch (err) {
+              if (active) setError(`Series ${sid}: ${err instanceof Error ? err.message : "request failed"}`);
               return [sid, [] as BacktestSeriesPoint[]] as const;
             }
           })
@@ -374,7 +375,7 @@ export default function BacktestPage() {
             </h1>
           </div>
           <span className="font-mono text-mono-sm text-text-secondary tabular-nums">
-            2 held-out scenarios (2.1.2, 3.3.1) · zero post-hoc tuning
+            {holdoutReviewRows.length} held-out scenarios · no tuning after the held-out run; the loss-of-signal rule was added afterwards and is not in these numbers
           </span>
         </div>
 
