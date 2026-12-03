@@ -13,6 +13,7 @@ interface ApprovalModalProps {
   action: DecisionAction;
   run: RunSummary | null;
   operator: OperatorSession;
+  settingsAvailable: boolean;
   nowWallS: number;
   onClose: () => void;
   onResult: (updated: Proposal) => void;
@@ -23,6 +24,7 @@ export function ApprovalModal({
   action,
   run,
   operator,
+  settingsAvailable,
   nowWallS,
   onClose,
   onResult,
@@ -106,7 +108,7 @@ export function ApprovalModal({
     Boolean(run?.alert_active) && run?.episode === proposal.episode;
 
   const handleConfirm = async () => {
-    if (sending || ttlZero || successMsg || !decisionAvailable) return;
+    if (sending || ttlZero || successMsg || !decisionAvailable || !settingsAvailable) return;
     setSending(true);
     setErrorMsg(null);
     try {
@@ -303,7 +305,7 @@ export function ApprovalModal({
             <button
               ref={confirmRef}
               type="button"
-              disabled={sending || ttlZero || !decisionAvailable}
+              disabled={sending || ttlZero || !decisionAvailable || !settingsAvailable}
               onClick={() => void handleConfirm()}
               data-testid="btn-modal-confirm"
               className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"

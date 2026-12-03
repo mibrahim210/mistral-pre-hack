@@ -62,12 +62,12 @@ export default function MissionControlPage() {
     }
   }, [scenarios, selectedScenario]);
 
-  const contextS = health?.settings.context_s ?? 600;
-  const horizonS = health?.settings.horizon_s ?? 60;
-  const thresholdDbhz = health?.settings.threshold_dbhz ?? 22.0;
-  const jumpMinutes = Math.round(((contextS + 60) / 60) * 10) / 10;
+  const contextS = health?.settings.context_s;
+  const thresholdDbhz = health?.settings.threshold_dbhz;
+  const jumpMinutes = contextS != null ? Math.round(((contextS + 60) / 60) * 10) / 10 : "—";
 
   const handleStart = async () => {
+    if (contextS == null) return;
     setControlBusy(true);
     setControlError(null);
     try {
@@ -136,9 +136,9 @@ export default function MissionControlPage() {
         : "—";
   const cn0Tone = cn0IsNoObs
     ? "text-on-status-critical"
-    : latestObs && typeof latestObs.avg_cn0 === "number" && latestObs.avg_cn0 < thresholdDbhz
+    : latestObs && typeof latestObs.avg_cn0 === "number" && thresholdDbhz != null && latestObs.avg_cn0 < thresholdDbhz
       ? "text-on-status-critical"
-      : latestObs && typeof latestObs.avg_cn0 === "number" && latestObs.avg_cn0 < thresholdDbhz + 6
+      : latestObs && typeof latestObs.avg_cn0 === "number" && thresholdDbhz != null && latestObs.avg_cn0 < thresholdDbhz + 6
         ? "text-on-status-warning"
         : "text-deep-ink";
 
@@ -305,7 +305,7 @@ export default function MissionControlPage() {
             <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
-                disabled={controlBusy}
+                disabled={controlBusy || !health}
                 onClick={() => void handleStart()}
                 data-testid="btn-start-replay"
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
@@ -407,15 +407,15 @@ export default function MissionControlPage() {
               </div>
             </section>
 
-            <SignalForecastChart
+            {health ? <SignalForecastChart
               cutoff={run?.cutoff ?? null}
               telemetry={telemetry}
               latestForecast={latestForecast}
-              thresholdDbhz={thresholdDbhz}
-              horizonS={horizonS}
+              thresholdDbhz={health.settings.threshold_dbhz}
+              horizonS={health.settings.horizon_s}
               forecastsMade={run?.forecasts_made ?? 0}
               forecastsSkipped={run?.forecasts_skipped ?? 0}
-            />
+            /> : <p role="status" data-testid="settings-unavailable">settings unavailable</p>}
 
             <ProposalCard
               proposal={latestProposal}
@@ -447,6 +447,7 @@ export default function MissionControlPage() {
           action={modal.kind}
           run={run}
           operator={operator}
+          settingsAvailable={Boolean(health)}
           nowWallS={nowWallS}
           onClose={() => setModal(null)}
           onResult={handleModalResult}

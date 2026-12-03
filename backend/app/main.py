@@ -81,7 +81,11 @@ def _langfuse_trace_url() -> str | None:
 def _health_settings() -> dict:
     return {"context_s": s.forecast_context_s, "horizon_s": s.forecast_horizon_s,
             "step_s": s.forecast_step_s, "threshold_dbhz": s.review_threshold_dbhz,
-            "ttl_s": s.proposal_ttl_s, "model": s.timestral_model}
+            "ttl_s": s.proposal_ttl_s, "model": s.timestral_model,
+            "forecast_consecutive": 2, "signal_loss_s": s.signal_loss_s,
+            "clear_sats_fraction": s.clear_sats_fraction,
+            "capture_cn0_margin_db": s.capture_cn0_margin_db,
+            "capture_max_sats": s.capture_max_sats, "capture_min_s": s.capture_min_s}
 
 
 @app.get("/health")

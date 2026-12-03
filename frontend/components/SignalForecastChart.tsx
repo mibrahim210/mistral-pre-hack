@@ -23,7 +23,7 @@ export function SignalForecastChart({
   forecastsSkipped,
 }: SignalForecastChartProps) {
   const cutoffMs = parseUtcMs(cutoff);
-  const hz = latestForecast?.horizon_s || horizonS || 60;
+  const hz = latestForecast?.horizon_s ?? horizonS;
   const threshold = latestForecast?.threshold ?? thresholdDbhz;
 
   const W = 480;

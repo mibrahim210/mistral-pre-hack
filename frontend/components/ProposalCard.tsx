@@ -64,8 +64,9 @@ export function ProposalCard({
   lastAgentNote,
   onChooseDecision,
 }: ProposalCardProps) {
-  const threshold = health?.settings.threshold_dbhz ?? 22.0;
-  const horizonS = health?.settings.horizon_s ?? 60;
+  const threshold = health?.settings.threshold_dbhz;
+  const horizonS = health?.settings.horizon_s;
+  const policy = health?.settings;
 
   if (!proposal) {
     return (
@@ -91,9 +92,9 @@ export function ProposalCard({
             No proposal issued for this run yet.
           </p>
           <p className="font-body text-body-sm text-text-secondary">
-            The agent proposes an action only after 2 consecutive forecasts with
-            q10 below the {threshold.toFixed(1)} dB-Hz alert threshold within{" "}
-            {horizonS} s, or 10 s of consecutive signal loss. No command is ever
+            {policy ? <>The agent proposes an action only after {policy.forecast_consecutive} consecutive forecasts with
+            q10 below the {threshold?.toFixed(1)} dB-Hz alert threshold within{" "}
+            {horizonS} s, or {policy.signal_loss_s} s of consecutive signal loss.</> : "settings unavailable."} No command is ever
             sent without explicit operator approval.
           </p>
         </div>
@@ -124,7 +125,7 @@ export function ProposalCard({
   const ttlLeft = Math.max(0, proposal.expires_wall - nowWallS);
   const isProposed = proposal.state === "proposed";
   const ttlZero = ttlLeft <= 0;
-  const buttonsDisabled = ttlZero || !operatorSignedIn;
+  const buttonsDisabled = ttlZero || !operatorSignedIn || !policy;
 
   const badgeToneClass =
     meta.tone === "ok"
@@ -149,12 +150,12 @@ export function ProposalCard({
         ? ev.forecast.q10_min.toFixed(1)
         : "—";
     evidenceRows.push({
-      text: `Forecast q10 minimum ${q10Min} dB-Hz below the ${evThreshold.toFixed(1)} dB-Hz threshold within ${evHorizon} s (2 forecasts in a row)`,
+      text: `Forecast q10 minimum ${q10Min} dB-Hz below the ${evThreshold?.toFixed(1) ?? "—"} dB-Hz threshold within ${evHorizon ?? "—"} s (${policy?.forecast_consecutive ?? "—"} forecasts in a row)`,
       time: cutoffStr,
     });
   } else if (ev.trigger === "signal_loss") {
     evidenceRows.push({
-      text: "No usable C/N0 for 10 s or more (loss-of-signal rule, added after the backtest)",
+      text: `No usable C/N0 for ${policy?.signal_loss_s ?? "—"} s or more (loss-of-signal rule, added after the backtest)`,
       time: cutoffStr,
     });
   }
@@ -190,7 +191,7 @@ export function ProposalCard({
 
   if (ev.capture_suspected) {
     evidenceRows.push({
-      text: "Capture flag active (elevated C/N0 on ≤5 satellites)",
+      text: `Capture flag active (C/N0 above baseline + ${policy?.capture_cn0_margin_db ?? "—"} dB on ≤${policy?.capture_max_sats ?? "—"} satellites for ${policy?.capture_min_s ?? "—"} s)`,
       time: cutoffStr,
     });
   }

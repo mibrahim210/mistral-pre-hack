@@ -41,7 +41,7 @@ interface ForecastDbRow {
 function forecastRowsToData(
   rows: ForecastDbRow[],
   runId: string,
-  threshold: number
+  threshold: number | undefined
 ): ForecastData | null {
   if (!rows.length) return null;
   const latestCutoff = rows[rows.length - 1].cutoff_ts;
@@ -215,7 +215,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         ]);
         if (runRef.current && runRef.current.run_id !== runId) return;
         setTelemetry(telem);
-        const thresh = healthRef.current?.settings.threshold_dbhz ?? 22.0;
+        const thresh = healthRef.current?.settings.threshold_dbhz;
         const fc = forecastRowsToData(fcRows, runId, thresh);
         setLatestForecast(fc);
         setProposals(props);
@@ -272,6 +272,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         setHealthError(null);
       } catch (err) {
         if (!active) return;
+        setHealth(null);
         setHealthError(err instanceof Error ? err.message : "Health check failed");
       }
     };

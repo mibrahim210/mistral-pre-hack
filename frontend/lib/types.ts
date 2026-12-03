@@ -5,6 +5,12 @@ export interface HealthSettings {
   threshold_dbhz: number;
   ttl_s: number;
   model: string;
+  forecast_consecutive: number;
+  signal_loss_s: number;
+  clear_sats_fraction: number;
+  capture_cn0_margin_db: number;
+  capture_max_sats: number;
+  capture_min_s: number;
 }
 
 export interface Health {
