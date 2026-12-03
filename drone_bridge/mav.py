@@ -1,12 +1,14 @@
 """One MAVLink reader; serialized sends. No arbitrary parameter/flight API."""
 import json
 import math
+import struct
 import threading
 import time
 from collections import deque
 
 
 GLITCH = 'SIM_GPS1_GLTCH_X'
+CAMERA_MAP = {'chase': 'chase', 'front': '0'}
 
 
 class IdentityError(RuntimeError):
@@ -14,6 +16,10 @@ class IdentityError(RuntimeError):
 
 
 class OperationError(RuntimeError):
+    pass
+
+
+class CameraUnavailableError(RuntimeError):
     pass
 
 
@@ -118,10 +124,12 @@ class MavLink:
             except IdentityError:
                 ok = False
             names = {v:k for k,v in (self.wire.mode_mapping() or {}).items()}
+            hdg = getattr(g[1], 'hdg', 65535) if g else 65535
             return dict(sitl_ok=ok, mode=names.get(h[1].custom_mode) if h else None,
                 armed=bool(h[1].base_mode & 128) if h else False,
                 relative_alt_m=g[1].relative_alt/1000 if g else None,
                 lat=g[1].lat/1e7 if g else None, lon=g[1].lon/1e7 if g else None,
+                heading_deg=hdg/100.0 if hdg != 65535 else None,
                 telemetry_age_s=max(now-h[0],now-g[0]) if h and g else None,
                 rc3_override=self.rc3_override, last_statustext=list(self.status))
 
@@ -244,15 +252,25 @@ class MavLink:
     def takeoff(self):
         return self.command(self.util.mavlink.MAV_CMD_NAV_TAKEOFF,[0,0,0,0,0,0,20])
 
+    def set_yaw(self, heading_deg):
+        return self.command(self.util.mavlink.MAV_CMD_CONDITION_YAW,[float(heading_deg)%360.0,30.0,0,0,0,0,0])
+
 
 class AirSimTruth:
     """All AirSim RPCs live on this one thread; never used for flight control."""
     def __init__(self, link):
         self.link = link
         self.stop_event, self.flush_event = threading.Event(), threading.Event()
+        self.wake_event = threading.Event()
         self.lock = threading.Lock()
         self.value = None
         self.ground_z = None
+        self.corridor_a = None
+        self.corridor_b = None
+        self.ew_center = None
+        self.ew_radius_m = None
+        self._scene_ops = deque()
+        self._traces = deque(maxlen=500)
         self.thread = threading.Thread(target=self._run,name='airsim-truth',daemon=True)
 
     def start(self):
@@ -260,16 +278,115 @@ class AirSimTruth:
 
     def close(self):
         self.stop_event.set()
+        self.wake_event.set()
         self.thread.join(5)
 
     def flush(self):
         self.flush_event.set()
+        self.wake_event.set()
+
+    def scene_points(self):
+        with self.lock:
+            return dict(
+                corridor_a=list(self.corridor_a) if self.corridor_a is not None else None,
+                corridor_b=list(self.corridor_b) if self.corridor_b is not None else None,
+                ew_center=list(self.ew_center) if self.ew_center is not None else None,
+                ew_radius_m=self.ew_radius_m,
+            )
+
+    def set_corridor(self, hover_ned, heading_deg, length_m=150.0):
+        rad = math.radians(float(heading_deg))
+        a = [float(hover_ned[0]), float(hover_ned[1]), float(hover_ned[2])]
+        b = [a[0] + length_m * math.cos(rad), a[1] + length_m * math.sin(rad), a[2]]
+        with self.lock:
+            self.corridor_a, self.corridor_b = a, b
+            self._scene_ops.append(('corridor', a, b))
+        self.wake_event.set()
+
+    def set_ew_ring(self, hover_ned, heading_deg, radius_m=25.0, ahead_m=40.0):
+        rad = math.radians(float(heading_deg))
+        with self.lock:
+            gz = self.ground_z if self.ground_z is not None else float(hover_ned[2]) + 20.0
+            center = [float(hover_ned[0]) + ahead_m * math.cos(rad),
+                      float(hover_ned[1]) + ahead_m * math.sin(rad), float(gz)]
+            self.ew_center, self.ew_radius_m = center, float(radius_m)
+            self._scene_ops.append(('ew_ring', center, float(radius_m)))
+        self.wake_event.set()
+
+    def clear_ew_ring(self):
+        with self.lock:
+            self.ew_center, self.ew_radius_m = None, None
+            self._scene_ops.append(('clear_ew_ring',))
+        self.wake_event.set()
+
+    def apply_scene_cosmetics(self, tod_on=True, fog=0.15, dust=0.10):
+        with self.lock:
+            self._scene_ops.append(('cosmetics_on', bool(tod_on), float(fog), float(dust)))
+        self.wake_event.set()
+
+    def reset_scene_cosmetics(self):
+        with self.lock:
+            self.corridor_a = self.corridor_b = None
+            self.ew_center = self.ew_radius_m = None
+            self._traces.clear()
+            self._scene_ops.append(('cosmetics_off',))
+        self.wake_event.set()
 
     def snapshot(self):
         with self.lock:
             if not self.value or time.perf_counter()-self.value[0]>4:
                 raise OperationError('fresh AirSim ground truth unavailable')
             return dict(self.value[1])
+
+    @staticmethod
+    def _plot_corridor(client, airsim, a, b):
+        client.simPlotLineStrip([airsim.Vector3r(*a), airsim.Vector3r(*b)],
+                                [0.02, 0.65, 0.35, 1.0], 25, is_persistent=True)
+
+    @staticmethod
+    def _plot_ew_ring(client, airsim, center, radius_m, segments=48):
+        pts = []
+        for i in range(segments + 1):
+            ang = 2.0 * math.pi * i / segments
+            pts.append(airsim.Vector3r(center[0] + radius_m * math.cos(ang),
+                                       center[1] + radius_m * math.sin(ang), center[2]))
+        client.simPlotLineStrip(pts, [0.85, 0.14, 0.09, 1.0], 22, is_persistent=True)
+
+    def _drain_scene_ops(self, client, airsim):
+        while True:
+            with self.lock:
+                if not self._scene_ops:
+                    return
+                op = self._scene_ops.popleft()
+                corridor = (self.corridor_a, self.corridor_b)
+                traces = list(self._traces)
+            kind = op[0]
+            if kind == 'corridor':
+                self._plot_corridor(client, airsim, op[1], op[2])
+            elif kind == 'ew_ring':
+                self._plot_ew_ring(client, airsim, op[1], op[2])
+            elif kind == 'clear_ew_ring':
+                client.simFlushPersistentMarkers()
+                if corridor[0] and corridor[1]:
+                    self._plot_corridor(client, airsim, corridor[0], corridor[1])
+                for t0, t1, r0, r1 in traces:
+                    client.simPlotLineStrip([airsim.Vector3r(*t0), airsim.Vector3r(*t1)],
+                                            [1, 0, 0, 1], 20, is_persistent=True)
+                    client.simPlotLineStrip([airsim.Vector3r(*r0), airsim.Vector3r(*r1)],
+                                            [0, 0.5, 1, 1], 20, is_persistent=True)
+            elif kind == 'cosmetics_on':
+                _, tod_on, fog, dust = op
+                if tod_on:
+                    client.simSetTimeOfDay(True, start_datetime='2025-09-17 16:45:00',
+                                           is_start_datetime_dst=False, celestial_clock_speed=1,
+                                           update_interval_secs=60, move_sun=True)
+                client.simEnableWeather(True)
+                client.simSetWeatherParameter(airsim.WeatherParameter.Fog, fog)
+                client.simSetWeatherParameter(airsim.WeatherParameter.Dust, dust)
+            elif kind == 'cosmetics_off':
+                client.simEnableWeather(False)
+                client.simSetTimeOfDay(False)
+                client.simFlushPersistentMarkers()
 
     def _run(self):
         import airsim
@@ -302,14 +419,19 @@ class AirSimTruth:
                     separation = math.hypot(n-p.x_val,e-p.y_val)
                 if self.flush_event.is_set():
                     client.simFlushPersistentMarkers()
+                    with self.lock:
+                        self._traces.clear()
                     previous = None
                     self.flush_event.clear()
+                self._drain_scene_ops(client, airsim)
                 if s['armed'] and reported:
                     if previous:
                         client.simPlotLineStrip([airsim.Vector3r(*previous[0]),airsim.Vector3r(*true)],
                                                [1,0,0,1],20,is_persistent=True)
                         client.simPlotLineStrip([airsim.Vector3r(*previous[1]),airsim.Vector3r(*reported)],
                                                [0,0.5,1,1],20,is_persistent=True)
+                        with self.lock:
+                            self._traces.append((previous[0], true, previous[1], reported))
                     previous = (true,reported)
                 else:
                     previous = None
@@ -324,3 +446,103 @@ class AirSimTruth:
                 client = None
                 previous = None
             self.stop_event.wait(1)
+
+
+def _r3(vec):
+    return [round(float(vec[0]), 4), round(float(vec[1]), 4), round(float(vec[2]), 4)]
+
+
+class AirSimCamera:
+    """Dedicated AirSim RPC client for camera PNGs and frame metadata (<= 4 fps/camera)."""
+    def __init__(self, client_factory=None, min_interval_s=0.25):
+        self._client_factory = client_factory
+        self._min_interval_s = float(min_interval_s)
+        self.lock = threading.Lock()
+        self._client = None
+        self._cache = {}  # name -> (perf_ts, png_bytes, meta_dict)
+
+    def close(self):
+        with self.lock:
+            if self._client is not None:
+                try:
+                    self._client.client.close()
+                except Exception:
+                    pass
+                self._client = None
+
+    def _ensure_client(self):
+        if self._client is None:
+            if self._client_factory is not None:
+                self._client = self._client_factory()
+            else:
+                import airsim
+                self._client = airsim.MultirotorClient(ip='127.0.0.1', port=41451, timeout_value=2)
+        return self._client
+
+    def get_frame(self, name, service):
+        if name not in CAMERA_MAP:
+            raise KeyError(name)
+        cam_id = CAMERA_MAP[name]
+        with self.lock:
+            now = time.perf_counter()
+            cached = self._cache.get(name)
+            if cached is not None and (now - cached[0]) < self._min_interval_s:
+                return cached[1], cached[2]
+            try:
+                client = self._ensure_client()
+                png = client.simGetImage(cam_id, 0, vehicle_name='Drone1')
+                if not png or len(png) < 24 or not png.startswith(b'\x89PNG'):
+                    raise CameraUnavailableError('AirSim returned invalid PNG')
+                info = client.simGetCameraInfo(cam_id, vehicle_name='Drone1')
+                kin = client.simGetGroundTruthKinematics(vehicle_name='Drone1')
+            except CameraUnavailableError:
+                raise
+            except Exception as exc:
+                if self._client is not None:
+                    try:
+                        self._client.client.close()
+                    except Exception:
+                        pass
+                    self._client = None
+                raise CameraUnavailableError(f'AirSim camera unavailable: {type(exc).__name__}') from exc
+
+            width, height = struct.unpack('>II', png[16:24])
+            cp = info.pose.position
+            cq = info.pose.orientation
+            kp = kin.position
+            true_ned = [float(kp.x_val), float(kp.y_val), float(kp.z_val)]
+            reported_ned = None
+            separation_m = None
+            try:
+                t = service.truth.snapshot()
+                reported_ned = t.get('reported_ned')
+                separation_m = t.get('separation_m')
+            except Exception:
+                pass
+            sp = service.truth.scene_points() if hasattr(service.truth, 'scene_points') else {}
+            s = service.link.snapshot()
+            rel_alt = s.get('relative_alt_m')
+            meta = {
+                'ts': round(time.time(), 3),
+                'width': int(width),
+                'height': int(height),
+                'fov_deg': round(float(info.fov), 3),
+                'camera': {
+                    'position': [round(float(cp.x_val), 4), round(float(cp.y_val), 4), round(float(cp.z_val), 4)],
+                    'orientation': [round(float(cq.w_val), 6), round(float(cq.x_val), 6),
+                                    round(float(cq.y_val), 6), round(float(cq.z_val), 6)],
+                },
+                'points': {
+                    'true': _r3(true_ned),
+                    'reported': _r3(reported_ned) if reported_ned is not None else None,
+                    'ew_center': _r3(sp['ew_center']) if sp.get('ew_center') is not None else None,
+                    'ew_radius_m': sp.get('ew_radius_m'),
+                    'corridor_a': _r3(sp['corridor_a']) if sp.get('corridor_a') is not None else None,
+                    'corridor_b': _r3(sp['corridor_b']) if sp.get('corridor_b') is not None else None,
+                },
+                'separation_m': round(float(separation_m), 3) if separation_m is not None else None,
+                'relative_alt_m': round(float(rel_alt), 3) if rel_alt is not None else None,
+                'disturbance_active': bool(service.active),
+            }
+            self._cache[name] = (time.perf_counter(), png, meta)
+            return png, meta

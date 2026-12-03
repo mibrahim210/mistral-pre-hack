@@ -118,3 +118,14 @@
   - `"0"` → `m8_out/step1-front.png` (`429,403` bytes, `144.1 ms`)
   - Saved real camera pose sample to `m8_out/step1-camera-info.json`.
 - Cleaned up AirSim first, then SITL, and released the process-scoped sleep lease.
+
+## STEP 2 — Bridge camera, markers, and scene composition (2026-12-03)
+
+- `drone_bridge/mav.py` (additive):
+  - Added `heading_deg` to `MavLink.snapshot()` and `MavLink.set_yaw(heading_deg)` (`MAV_CMD_CONDITION_YAW`).
+  - Added `AirSimCamera` with its own dedicated AirSim RPC client & lock, allowlist `{"chase": "chase", "front": "0"}`, 4 fps per-camera cache (`min_interval_s=0.25`), PNG IHDR dimension extraction, and compact `X-Frame-Meta` JSON (< 2 KB).
+  - Added persistent scene markers (`set_corridor` 150 m green line, `set_ew_ring` 48-segment 25 m red ring 40 m ahead at ground level, `clear_ew_ring` flush+redraw corridor & traces) and cosmetic scene controls (`apply_scene_cosmetics` low sun + fog/dust, `reset_scene_cosmetics`) to `AirSimTruth`.
+- `drone_bridge/bridge.py` (additive):
+  - Added `GET /camera/{name}` and `GET /camera/{name}/frame` (token-protected, 404 on unknown camera, 503 when AirSim unreachable, `Cache-Control: no-store`, `X-Frame-Meta` exposed).
+  - Wired `MAV_CMD_CONDITION_YAW` (in `GUIDED` before `LOITER`), corridor + cosmetics in `/prepare`, EW ring in `/disturbance/start`, ring removal in `/disturbance/stop`, and cosmetics/markers reset in `/reset`. Configurable via `BRIDGE_SCENE_YAW_DEG`, `BRIDGE_SCENE_FOG`, `BRIDGE_SCENE_DUST`, `BRIDGE_SCENE_TOD`.
+- `drone_bridge/tests/test_camera_scene.py`: **19 passed in 1.46 s** (16 existing + 3 new tests covering allowlist, auth, rate-limit cache, 503, `X-Frame-Meta` schema/size, markers, yaw ordering, and no extra parameter writes).

@@ -11,11 +11,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
-from .mav import AirSimTruth, GLITCH, IdentityError, MavLink, OperationError, degrees_for_metres
+from .mav import (
+    AirSimCamera, AirSimTruth, CAMERA_MAP, CameraUnavailableError, GLITCH,
+    IdentityError, MavLink, OperationError, degrees_for_metres,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+_ENV_KEYS = (
+    'BRIDGE_TOKEN', 'BRIDGE_HOST', 'BRIDGE_PORT',
+    'BRIDGE_SCENE_YAW_DEG', 'BRIDGE_SCENE_FOG', 'BRIDGE_SCENE_DUST', 'BRIDGE_SCENE_TOD',
+)
 
 
 def settings():
@@ -24,9 +33,9 @@ def settings():
     if env.exists():
         for line in env.read_text(encoding='utf-8-sig').splitlines():
             key, sep, value = line.partition('=')
-            if sep and key.strip() in ('BRIDGE_TOKEN','BRIDGE_HOST','BRIDGE_PORT'):
+            if sep and key.strip() in _ENV_KEYS:
                 values[key.strip()] = value.strip().strip('\"\'')
-    for key in ('BRIDGE_TOKEN','BRIDGE_HOST','BRIDGE_PORT'):
+    for key in _ENV_KEYS:
         if key in os.environ:
             values[key] = os.environ[key]
     return values
@@ -50,8 +59,15 @@ class Audit:
 
 
 class Service:
-    def __init__(self, link, truth, audit, directory, step_period=1):
+    def __init__(self, link, truth, audit, directory, step_period=1, camera=None, scene_cfg=None):
         self.link, self.truth, self.audit = link,truth,audit
+        self.camera = camera if camera is not None else AirSimCamera()
+        cfg = scene_cfg or {}
+        self.scene_yaw_deg = float(cfg.get('yaw_deg', 0.0))
+        self.scene_fog = float(cfg.get('fog', 0.15))
+        self.scene_dust = float(cfg.get('dust', 0.10))
+        self.scene_tod = str(cfg.get('tod', 'on')).strip().lower() not in ('off', '0', 'false', 'no')
+        self.hover_ned = None
         self.op = threading.RLock()
         self.ramp_lock = threading.Lock()
         self.ramp_stop = threading.Event()
@@ -119,6 +135,12 @@ class Service:
             self.active, self.ramp_error = True,None
             self.ramp_stop.clear()
             self.audit(event='disturbance_started',run_id=run_id,scenario_id=scenario_id,original=original)
+            if hasattr(self.truth, 'set_ew_ring'):
+                try:
+                    anchor = self.hover_ned or self.truth.snapshot()['true_ned']
+                    self.truth.set_ew_ring(anchor, self.scene_yaw_deg)
+                except Exception:
+                    pass
             self.ramp_thread = threading.Thread(target=self._ramp,name='gps-ramp',daemon=True)
             self.ramp_thread.start()
             return dict(ok=True,error=None)
@@ -160,6 +182,8 @@ class Service:
                     self.db.commit()
                     self.original = None
                 self.active, self.glitch_m = False,0.0
+                if hasattr(self.truth, 'clear_ew_ring'):
+                    self.truth.clear_ew_ring()
                 self.audit(event='disturbance_restored')
                 return dict(ok=True,restored=True)
 
@@ -197,10 +221,30 @@ class Service:
                 if time.perf_counter()>deadline:
                     raise OperationError('20 m takeoff timeout')
                 time.sleep(0.2)
+            # Cosmetic heading alignment in GUIDED before switching to LOITER.
+            if hasattr(self.link, 'set_yaw'):
+                target_yaw = self.scene_yaw_deg % 360.0
+                self.accepted(self.link.set_yaw(target_yaw))
+                yaw_deadline = time.perf_counter()+15
+                while time.perf_counter()<yaw_deadline:
+                    hdg = self.link.snapshot().get('heading_deg')
+                    if hdg is None:
+                        break
+                    diff = abs(((hdg - target_yaw + 180.0) % 360.0) - 180.0)
+                    if diff <= 5.0:
+                        break
+                    time.sleep(0.2)
             loiter = self.accepted(self.link.set_mode('LOITER'))
             if loiter['observed_mode'] != 'LOITER':
                 raise OperationError('LOITER heartbeat not observed')
-            return dict(ok=True,state=self.state())
+            st = self.state()
+            self.hover_ned = st.get('true_ned')
+            self.truth.flush()
+            if self.hover_ned and hasattr(self.truth, 'set_corridor'):
+                self.truth.set_corridor(self.hover_ned, self.scene_yaw_deg)
+            if hasattr(self.truth, 'apply_scene_cosmetics'):
+                self.truth.apply_scene_cosmetics(self.scene_tod, self.scene_fog, self.scene_dust)
+            return dict(ok=True,state=st)
 
     def reset(self):
         with self.op:
@@ -214,7 +258,15 @@ class Service:
                 if time.perf_counter()>deadline:
                     raise OperationError('disarm timeout; no force-disarm attempted')
                 time.sleep(0.25)
+            self.hover_ned = None
+            if hasattr(self.truth, 'reset_scene_cosmetics'):
+                self.truth.reset_scene_cosmetics()
             return dict(ok=restored['ok'],restored=restored['restored'],armed=False)
+
+    def camera_frame(self, name):
+        if name not in CAMERA_MAP:
+            raise HTTPException(404, f'unknown camera {name}')
+        return self.camera.get_frame(name, self)
 
     def close(self):
         self.ramp_stop.set()
@@ -223,6 +275,7 @@ class Service:
                 self.disturbance_stop()
         except Exception:
             pass  # pending original remains on disk for next operator reset
+        self.camera.close()
         self.truth.close()
         self.link.close()
         if self.ramp_thread:
@@ -280,7 +333,7 @@ class DisturbanceRequest(BaseModel):
     scenario_id: str
 
 
-def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1):
+def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1, camera=None, scene_cfg=None):
     @asynccontextmanager
     async def lifespan(app):
         config = settings()
@@ -291,8 +344,14 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1):
         audit = Audit(directory,key)
         live = link if link is not None else MavLink(audit)
         sensing = truth if truth is not None else AirSimTruth(live)
+        scfg = scene_cfg if scene_cfg is not None else {
+            'yaw_deg': config.get('BRIDGE_SCENE_YAW_DEG', 0),
+            'fog': config.get('BRIDGE_SCENE_FOG', 0.15),
+            'dust': config.get('BRIDGE_SCENE_DUST', 0.10),
+            'tod': config.get('BRIDGE_SCENE_TOD', 'on'),
+        }
         app.state.token, app.state.audit = key,audit
-        app.state.service = Service(live,sensing,audit,directory,step_period)
+        app.state.service = Service(live,sensing,audit,directory,step_period,camera=camera,scene_cfg=scfg)
         live.start()
         sensing.start()
         try:
@@ -305,6 +364,10 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1):
 
     @app.exception_handler(IdentityError)
     async def identity_error(request, exc):
+        return JSONResponse({'detail':str(exc)},503)
+
+    @app.exception_handler(CameraUnavailableError)
+    async def camera_error(request, exc):
         return JSONResponse({'detail':str(exc)},503)
 
     @app.exception_handler(OperationError)
@@ -338,6 +401,25 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1):
     @app.post('/reset')
     def reset():
         return app.state.service.reset()
+
+    @app.get('/camera/{name}')
+    def camera_png(name: str):
+        png, _ = app.state.service.camera_frame(name)
+        return Response(content=png, media_type='image/png', headers={'Cache-Control': 'no-store'})
+
+    @app.get('/camera/{name}/frame')
+    def camera_frame(name: str):
+        png, meta = app.state.service.camera_frame(name)
+        meta_json = json.dumps(meta, separators=(',', ':'))
+        return Response(
+            content=png,
+            media_type='image/png',
+            headers={
+                'Cache-Control': 'no-store',
+                'X-Frame-Meta': meta_json,
+                'Access-Control-Expose-Headers': 'X-Frame-Meta',
+            },
+        )
 
     return app
 
