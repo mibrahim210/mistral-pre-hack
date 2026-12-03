@@ -210,6 +210,20 @@
   - `m8_out/framing-0-fogA.png` (`815,789` B) — `fog=0.15, dust=0.10`
   - `m8_out/framing-0-fogB.png` (`828,641` B) — `fog=0.08, dust=0.05` (new default)
 
+## Item 6 — Backend CPU headroom (`OMP_NUM_THREADS` / `MKL_NUM_THREADS`, `docker-compose.yml`) (2026-12-03)
+
+- Added `OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}` and `MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}` to `backend` in `docker-compose.yml`.
+- Measured 60 s live CPU and ClickHouse forecast latencies with AirSim + SITL + bridge + 3D console open (camera polling active):
+
+| `OMP`/`MKL_NUM_THREADS` | 60 s Mean CPU | Forecasts | Median Latency | Max Latency | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `8` (previous) | `88.7%` (peaks `100%`) | `0` in 60 s | n/a | n/a | Severe OpenMP contention delayed cold load >60 s |
+| `4` | `100.0%` | `4` | `6,640.4 ms` | `7,577.7 ms` | `9` skipped forecasts due to >5 s latency |
+| **`2` (selected)** | `99.1%` (dips `89%`) | `16` (cold) / `44` (warm) | **`1,931.5 ms`** (cold) / **`1,739.2 ms`** (warm) | `4,000.5 ms` (cold) | **Only setting with median < 2.0 s**; steady-state 0 skips |
+
+- Set `OMP_NUM_THREADS=2` and `MKL_NUM_THREADS=2` in `.env` (keeping `${...:-4}` default in `docker-compose.yml`).
+
+
 
 
 

@@ -39,6 +39,8 @@ services:
       HF_HOME: /models
       # Keep only our text-only Langfuse generations; never auto-capture thinking blocks.
       MISTRAL_SDK_TELEMETRY: "false"
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}
     ports:
       - "8000:8000"
     volumes:
