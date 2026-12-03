@@ -16,12 +16,30 @@ class _NoopClient:
     def flush(self): pass
 
 
+class _TraceCompat:
+    """Keep the engine's trace-update call compatible with Langfuse 4.x."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def update_current_trace(self, *, session_id=None, tags=None, metadata=None):
+        from langfuse import propagate_attributes
+        # The supported API applies attributes to the active root span on entry.
+        # Exit immediately so request context cannot leak to unrelated work.
+        with propagate_attributes(session_id=session_id, tags=tags, metadata=metadata):
+            pass
+
+
 if ENABLED:
     try:
-        from langfuse import get_client, observe  # Langfuse Python SDK v3
-        langfuse = get_client()
+        from langfuse import get_client, observe  # Langfuse Python SDK 4.x
+        client = get_client()
+        langfuse = client if hasattr(client, "update_current_trace") else _TraceCompat(client)
     except Exception as exc:  # pragma: no cover
-        log.warning("Langfuse unavailable (%s); tracing disabled", exc)
+        log.warning("Langfuse unavailable; tracing disabled")
         ENABLED = False
 
 if not ENABLED:

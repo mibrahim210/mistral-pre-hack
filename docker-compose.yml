@@ -37,6 +37,8 @@ services:
       CLICKHOUSE_PORT: "8123"
       SQLITE_PATH: /data/approvals.db
       HF_HOME: /models
+      # Keep only our text-only Langfuse generations; never auto-capture thinking blocks.
+      MISTRAL_SDK_TELEMETRY: "false"
     ports:
       - "8000:8000"
     volumes:

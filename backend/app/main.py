@@ -363,14 +363,20 @@ class CopilotReq(BaseModel):
 
 @app.post("/copilot")
 def copilot(req: CopilotReq):
-    snap = snapshot()
+    state, chunks, close = stream_answer(req.question, req.history, snapshot())
 
     def gen():
         try:
-            yield from stream_answer(req.question, req.history, snap)
-        except Exception as exc:
-            yield f"\n[copilot unavailable: {exc}]"
-    return StreamingResponse(gen(), media_type="text/plain; charset=utf-8")
+            yield from chunks
+        finally:
+            close()
+
+    return StreamingResponse(
+        gen(), status_code=200 if state["ok"] else 503,
+        media_type="text/plain; charset=utf-8",
+        headers={"X-Copilot-Backend": state["backend"],
+                 "Access-Control-Expose-Headers": "X-Copilot-Backend"},
+    )
 
 
 # ------------------------------------------------------------------ live stream

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     clickhouse_password: str = ""
 
     mistral_api_key: str = ""
-    mistral_model: str = "mistral-large-latest"
+    mistral_model: str = "mistral-large-4-0"
     agent_mode: str = "mistral"        # mistral | stub (UI work without an API key)
 
     langfuse_public_key: str = ""

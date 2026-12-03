@@ -20,7 +20,7 @@ endpoints:
       apiKey: "${MISTRAL_API_KEY}"
       baseURL: "https://api.mistral.ai/v1"
       models:
-        default: ["mistral-large-latest"]
+        default: ["mistral-large-4-0"]
         fetch: false
       titleConvo: false
       dropParams: ["stop", "user", "frequency_penalty", "presence_penalty"]

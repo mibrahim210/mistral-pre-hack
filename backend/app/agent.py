@@ -41,16 +41,31 @@ class Decision(BaseModel):
     rationale: str = Field(max_length=800)
 
 
+def text_of(content) -> str:
+    """Keep answer text only; never return thinking or other content blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for chunk in content:
+            kind = chunk.get("type") if isinstance(chunk, dict) else getattr(chunk, "type", None)
+            text = chunk.get("text") if isinstance(chunk, dict) else getattr(chunk, "text", None)
+            if kind == "text" and isinstance(text, str):
+                parts.append(text)
+        return "".join(parts)
+    return ""
+
+
 @observe(name="mistral.decide", as_type="generation")
 def _call_mistral(evidence: dict) -> str:
-    from mistralai import Mistral
+    from mistralai.client import Mistral
     s = get_settings()
     client = Mistral(api_key=s.mistral_api_key)
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Evidence:\n" + json.dumps(evidence, default=str, indent=1)}]
     resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
-                                response_format={"type": "json_object"})
-    text = resp.choices[0].message.content
+                                response_format={"type": "json_object"}, reasoning_effort="low")
+    text = text_of(resp.choices[0].message.content)
     usage = getattr(resp, "usage", None)
     langfuse.update_current_generation(
         model=s.mistral_model, input=messages, output=text,

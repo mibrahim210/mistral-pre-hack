@@ -7,6 +7,7 @@ import { API_BASE } from "@/lib/api";
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  backend?: string;
 }
 
 const CHIPS = [
@@ -52,6 +53,7 @@ export function CopilotDrawer() {
         return;
       }
 
+      const backend = res.headers.get("X-Copilot-Backend") || undefined;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let acc = "";
@@ -61,7 +63,7 @@ export function CopilotDrawer() {
         acc += decoder.decode(value, { stream: true });
         setMessages((prev) => {
           const copy = [...prev];
-          copy[copy.length - 1] = { role: "assistant", content: acc };
+          copy[copy.length - 1] = { role: "assistant", content: acc, backend };
           return copy;
         });
       }
@@ -163,7 +165,14 @@ export function CopilotDrawer() {
                       : "bg-surface-inner border border-border text-on-surface"
                   }`}
                 >
+                  {m.backend && (
+                    <div data-testid="copilot-backend" className="font-label text-label-md text-text-secondary mb-1">
+                      {m.backend === "librechat" ? "via LibreChat agent" : "via Mistral (fallback)"}
+                    </div>
+                  )}
+                  <div data-testid={m.role === "assistant" ? "copilot-content" : undefined}>
                   {m.content || (busy && idx === messages.length - 1 ? "…" : "")}
+                  </div>
                 </div>
               ))}
             </div>

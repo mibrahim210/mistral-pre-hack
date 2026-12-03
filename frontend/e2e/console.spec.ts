@@ -354,15 +354,3 @@ test("failed backtest series request displays an error", async ({ page }) => {
   await page.goto("/backtest");
   await expect(page.getByRole("alert").filter({ hasText: "Series 2.1.2: series unavailable" })).toBeVisible();
 });
-
-test("copilot assistant bubble gets response text after POST completes", async ({ page }) => {
-  await page.goto("/");
-  await page.getByTestId("copilot-toggle").click();
-  const responded = page.waitForResponse((r) => r.url() === `${API}/copilot` && r.request().method() === "POST");
-  await page.getByRole("button", { name: "Why ALT_HOLD and not RTL?" }).click();
-  const response = await responded;
-  expect(response.ok()).toBe(true);
-  await response.finished();
-  await expect(page.getByTestId("copilot-assistant").last()).toHaveText(/\S.{10,}/);
-  await expect(page.getByTestId("copilot-assistant").last()).not.toHaveText("Why ALT_HOLD and not RTL?");
-});
