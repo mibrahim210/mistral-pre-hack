@@ -1,350 +1,351 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, Page } from "@playwright/test";
+import { expect, test as base, Page, APIRequestContext, WebSocketRoute } from "@playwright/test";
+import type { RunSummary, Proposal, ActionEvent } from "../lib/types";
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const M6_OUT = path.join(ROOT, "m6_out");
-fs.mkdirSync(M6_OUT, { recursive: true });
+const OUT = path.join(ROOT, "m6_out");
+const API = "http://localhost:8000";
+fs.mkdirSync(OUT, { recursive: true });
 
-function readOperatorToken(): string {
-  const envPath = path.join(ROOT, ".env");
-  const lines = fs.readFileSync(envPath, "utf-8").split(/\r?\n/);
-  for (const line of lines) {
-    const m = line.match(/^\s*OPERATOR_TOKEN\s*=\s*(.*)$/);
-    if (m) {
-      return m[1].trim().replace(/^["']|["']$/g, "");
-    }
-  }
-  throw new Error("OPERATOR_TOKEN not found in .env");
+function operatorToken() {
+  const line = fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)
+    .find((line) => /^\s*OPERATOR_TOKEN\s*=/.test(line));
+  if (!line) throw new Error("Operator token is not configured");
+  return line.slice(line.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "");
 }
+function headers() {
+  return { "X-Operator-Token": operatorToken(), "X-Operator-Name": "m6-verifier" };
+}
+async function stop(request: APIRequestContext) {
+  const r = await (await request.get(`${API}/runs/current`)).json();
+  if (r?.status === "running") expect((await request.post(`${API}/runs/${r.run_id}/stop`)).ok()).toBe(true);
+}
+// Every test owns a fresh real replay. Cleanup runs even when an assertion fails.
+const test = base.extend<{ replay: RunSummary }>({
+  replay: async ({ request }, use) => {
+    const health = await (await request.get(`${API}/health`)).json();
+    expect(health.agent_mode).toBe("stub");
+    expect(health.drone_mode).toBe("fake");
+    await stop(request);
+    const response = await request.post(`${API}/runs`, {
+      data: { scenario_id: "2.1.1", speed: 10, start: "2025-09-17T07:14:20Z" },
+    });
+    expect(response.ok()).toBe(true);
+    const run = await response.json();
+    try { await use(run); } finally { await stop(request); }
+  },
+});
+test.beforeEach(async ({ replay }) => { expect(replay.run_id).toMatch(/^run-/); });
 
-async function signIn(page: Page, name = "ibrahim") {
-  const token = readOperatorToken();
+async function signIn(page: Page, token = operatorToken()) {
+  // No trace recording: the credential lives only in sessionStorage and decision headers.
   await page.goto("/system");
-  const signOutBtn = page.getByTestId("btn-sign-out");
-  if (await signOutBtn.isVisible().catch(() => false)) {
-    return;
-  }
-  await page.getByTestId("input-operator-name").fill(name);
-  await page.getByTestId("input-operator-token").fill(token);
-  await page.getByTestId("btn-sign-in").click();
-  await expect(page.getByTestId("header-operator")).toContainText(name);
+  await page.evaluate(({ token }) => {
+    sessionStorage.setItem("forewarn_operator_name", "m6-verifier");
+    sessionStorage.setItem("forewarn_operator_token", token);
+  }, { token });
+  await page.reload();
+  await expect(page.getByTestId("header-operator")).toContainText("m6-verifier");
+  await page.getByRole("link", { name: "Mission Control", exact: true }).click();
+  await expect(page.getByTestId("ws-status")).toHaveText("Live");
+}
+async function pending(page: Page) {
+  await expect(page.getByTestId("btn-approve")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("proposal-status-badge")).toContainText("Pending approval");
+  const id = (await page.getByTestId("agent-proposal-card").locator("span").allTextContents())
+    .map((s) => s.trim()).find((s) => /^prop-/.test(s));
+  expect(id).toBeTruthy();
+  return id!;
+}
+async function open(page: Page, button = "btn-approve") {
+  await page.getByTestId(button).click();
+  await expect(page.getByTestId("approval-modal")).toBeVisible();
+  return (await page.getByTestId("modal-proposal-id").textContent())!.trim();
+}
+async function events(request: APIRequestContext, run: string): Promise<ActionEvent[]> {
+  const res = await request.get(`${API}/runs/${run}/events`);
+  expect(res.ok()).toBe(true);
+  return res.json();
+}
+async function proposals(request: APIRequestContext, run: string): Promise<Proposal[]> {
+  return (await request.get(`${API}/proposals?run_id=${run}`)).json();
+}
+function count(rows: ActionEvent[], pid: string, event: string) {
+  return rows.filter((e) => e.proposal_id === pid && e.event === event).length;
+}
+async function capture(page: Page, name: string) {
+  await page.screenshot({ path: path.join(OUT, name), fullPage: true });
+}
+async function activeProposal(request: APIRequestContext, replay: RunSummary) {
+  await expect.poll(async () => (await proposals(request, replay.run_id)).some((p) => p.state === "proposed"),
+    { timeout: 60_000 }).toBe(true);
+  return (await proposals(request, replay.run_id)).find((p) => p.state === "proposed")!;
 }
 
-async function startScenario211Ui(page: Page) {
+test("routes render without console errors; settled System tab and idle capture", async ({ page, request }) => {
+  await stop(request);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto("/");
-  await expect(page.getByTestId("ws-status")).toContainText("Live");
+  await expect(page.getByTestId("ws-status")).toHaveText("Live");
+  await expect(page.getByTestId("run-status")).not.toContainText("running");
+  await capture(page, "mission_control_idle.png");
+  for (const [label, url] of [["Backtest", "/backtest"], ["Assurance Record", "/record"], ["System", "/system"]]) {
+    const tab = page.getByRole("link", { name: label, exact: true });
+    await tab.click();
+    await expect(page).toHaveURL(new RegExp(`${url}$`));
+    await expect(tab).toHaveAttribute("aria-current", "page");
+  }
+  await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
+  await capture(page, "system.png");
+  expect(errors).toEqual([]);
+});
+
+test("UI start updates telemetry and forecasts, locks Start, enables Stop; fake GPS is unmeasured", async ({ page, request }) => {
+  await stop(request);
+  await page.goto("/");
+  await expect(page.getByTestId("btn-start-replay")).toBeEnabled();
   await page.getByTestId("scenario-select").selectOption("2.1.1");
   await page.getByTestId("speed-select").selectOption("10");
-  const cb = page.getByTestId("jump-checkbox");
-  if (!(await cb.isChecked())) {
-    await cb.check();
-  }
+  await page.getByTestId("jump-checkbox").check();
   await page.getByTestId("btn-start-replay").click();
-  await expect(page.getByTestId("run-status")).toContainText("running");
-}
+  await expect(page.getByTestId("run-status")).toHaveText("running");
+  await expect(page.getByTestId("btn-start-replay")).toBeDisabled();
+  await expect(page.getByTestId("btn-stop-replay")).toBeEnabled();
+  await expect(page.getByTestId("kpi-cn0")).toHaveText(/\d+\.\d+|no obs/);
+  await expect(page.getByTestId("forecast-status")).not.toHaveText("waiting for first forecast", { timeout: 45_000 });
+  await expect(page.getByTestId("kpi-gps-error")).toHaveText("\u2014");
+  await expect(page.getByTestId("tactical-map")).toContainText("GPS error: \u2014");
+  await expect(page.getByTestId("tactical-map")).toContainText("Fake mode");
+  await capture(page, "mission_control_live.png");
+  await page.getByTestId("btn-stop-replay").click();
+  await expect(page.getByTestId("run-status")).toHaveText("stopped");
+  await expect(page.getByTestId("btn-start-replay")).toBeEnabled();
+});
 
-async function startScenario211NearAlert(page: Page) {
+test("approval waits for Confirm; focus trapped/restored; numeric latencies and exact dispatch", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  await capture(page, "mission_control_pending.png");
+  const id = await open(page);
+  const confirm = page.getByTestId("btn-modal-confirm");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Close confirmation dialog" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(confirm).toBeFocused();
+  await page.waitForTimeout(3000);
+  expect(count(await events(request, replay.run_id), id, "approved")).toBe(0);
+  expect((await request.get(`${API}/proposals/${id}`).then((r) => r.json())).state).toBe("proposed");
+  await capture(page, "approval_modal.png");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("approval-modal")).toBeHidden();
+  await expect(page.getByTestId("btn-approve")).toBeFocused();
+  expect(await open(page)).toBe(id);
+  await expect(page.getByTestId("modal-error")).toBeHidden();
+  await confirm.click();
+  await expect(page.getByTestId("modal-success")).toBeVisible();
+  await page.getByTestId("btn-modal-cancel").click();
+  await expect(page.getByTestId("proposal-status-badge")).toHaveText("Mode observed");
+  await expect(page.getByTestId("exec-ack")).toHaveText(/^\d+(\.\d+)? ms$/);
+  await expect(page.getByTestId("exec-observed")).toHaveText(/^\d+(\.\d+)? ms$/);
+  await expect.poll(async () => count(await events(request, replay.run_id), id, "dispatching")).toBe(1);
+  await capture(page, "mission_control.png");
+});
+
+test("reject records that proposal ID without dispatching", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  const id = await open(page, "btn-reject");
+  await page.getByTestId("btn-modal-confirm").click();
+  await expect(page.getByTestId("modal-success")).toBeVisible();
+  expect(count(await events(request, replay.run_id), id, "rejected")).toBe(1);
+  expect(count(await events(request, replay.run_id), id, "dispatching")).toBe(0);
+});
+
+test("LAND override links child to original and dispatches child exactly once", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  const parent = await open(page, "btn-override-land");
+  await page.getByTestId("btn-modal-confirm").click();
+  await expect(page.getByTestId("modal-success")).toBeVisible();
+  const children = (await proposals(request, replay.run_id)).filter((p) => p.parent_id === parent);
+  expect(children).toHaveLength(1);
+  expect(children[0].origin).toBe("operator_override");
+  expect(children[0].action).toBe("LAND");
+  const rows = await events(request, replay.run_id);
+  expect(count(rows, children[0].id, "dispatching")).toBe(1);
+  expect(count(rows, parent, "dispatching")).toBe(0);
+});
+
+test("open modal disables Confirm at TTL zero and API returns 410", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  const id = await open(page);
+  await expect(page.getByTestId("approval-modal")).toContainText("00:00", { timeout: 40_000 });
+  await expect(page.getByTestId("btn-modal-confirm")).toBeDisabled();
+  await expect(page.getByTestId("modal-unavailable")).toContainText("no longer proposed");
+  const response = await request.post(`${API}/proposals/${id}/approve`, { headers: headers() });
+  expect(response.status()).toBe(410);
+  expect((await response.json()).detail).toContain("time-to-live");
+  expect(count(await events(request, replay.run_id), id, "dispatching")).toBe(0);
+  fs.writeFileSync(path.join(OUT, "expiry_outcome.json"), JSON.stringify({ outcome: "expired_api_410", proposal_id: id }));
+});
+
+test("wrong operator token shows 401; reopening resets error state", async ({ page }) => {
+  await signIn(page, "deliberately-wrong-m6-token");
+  await pending(page);
+  await open(page);
+  const response = page.waitForResponse((r) => r.url().endsWith("/approve") && r.request().method() === "POST");
+  await page.getByTestId("btn-modal-confirm").click();
+  expect((await response).status()).toBe(401);
+  await expect(page.getByTestId("modal-error")).toHaveText("operator token missing or wrong");
+  await page.getByTestId("btn-modal-cancel").click();
+  await open(page);
+  await expect(page.getByTestId("modal-error")).toBeHidden();
+});
+
+test("409 safety-gate refusal is shown", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  const id = await open(page);
+  await page.route(`${API}/proposals/${id}/approve`, (route) => route.fulfill({
+    status: 409, contentType: "application/json", body: JSON.stringify({ detail: "alert cleared (injected 409)" }),
+  }));
+  await page.getByTestId("btn-modal-confirm").click();
+  await expect(page.getByTestId("modal-error")).toHaveText("refused by the safety gate: alert cleared (injected 409)");
+  expect(count(await events(request, replay.run_id), id, "approved")).toBe(0);
+});
+
+test("new incoming proposal never retargets an open confirmation", async ({ page, request, replay }) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/ws", (ws) => { socket = ws; ws.connectToServer(); });
+  await signIn(page);
+  await pending(page);
+  const id = await open(page);
+  const original = await (await request.get(`${API}/proposals/${id}`)).json();
+  const newer = { ...original, id: `prop-retarget-${Date.now()}`, created_wall: original.created_wall + 1 };
+  socket!.send(JSON.stringify({ type: "proposal", data: newer }));
+  await expect(page.getByTestId("agent-proposal-card")).toContainText(newer.id);
+  await expect(page.getByTestId("modal-proposal-id")).toHaveText(id);
+  const requested: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/approve")) requested.push(r.url()); });
+  await page.getByTestId("btn-modal-confirm").click();
+  await expect(page.getByTestId("modal-success")).toBeVisible();
+  expect(requested).toEqual([`${API}/proposals/${id}/approve`]);
+  const rows = await events(request, replay.run_id);
+  expect(count(rows, id, "approved")).toBe(1);
+  expect(count(rows, newer.id, "approved")).toBe(0);
+  expect(count(rows, newer.id, "dispatching")).toBe(0);
+});
+
+test("proposal decided elsewhere disables an already open modal", async ({ page, request, replay }) => {
+  await signIn(page);
+  await pending(page);
+  const id = await open(page);
+  expect((await request.post(`${API}/proposals/${id}/reject`, { headers: headers() })).ok()).toBe(true);
+  await expect(page.getByTestId("modal-unavailable")).toContainText("no longer proposed (rejected)");
+  await expect(page.getByTestId("btn-modal-confirm")).toBeDisabled();
+  expect(count(await events(request, replay.run_id), id, "dispatching")).toBe(0);
+});
+
+test("signed-out operator cannot decide", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("ws-status")).toContainText("Live");
-  const res = await page.request.post("http://localhost:8000/runs", {
-    data: {
-      scenario_id: "2.1.1",
-      speed: 10,
-      start: "2025-09-17T07:14:20Z",
-    },
-  });
-  expect(res.ok()).toBe(true);
-  await expect(page.getByTestId("run-status")).toContainText("running", {
-    timeout: 15_000,
-  });
-}
+  await pending(page);
+  await expect(page.getByTestId("btn-approve")).toBeDisabled();
+  await expect(page.getByTestId("signin-link-in-proposal")).toHaveAttribute("href", "/system");
+});
 
-async function stopActiveReplay(page: Page) {
-  const stopBtn = page.getByTestId("btn-stop-replay");
-  if ((await stopBtn.isVisible().catch(() => false)) && (await stopBtn.isEnabled().catch(() => false))) {
-    await stopBtn.click();
-    await expect(page.getByTestId("run-status")).not.toContainText("running", {
-      timeout: 15_000,
+test("health outage shows settings unavailable and disables approval", async ({ page }) => {
+  await page.route(`${API}/health`, (route) => route.abort());
+  await signIn(page);
+  await pending(page);
+  await expect(page.getByTestId("settings-unavailable")).toHaveText("settings unavailable");
+  await expect(page.getByTestId("btn-approve")).toBeDisabled();
+});
+
+test("absent forecast counters and missing fraction remain unknown", async ({ page, replay }) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/ws", (ws) => {
+    socket = ws;
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const msg = JSON.parse(String(message));
+      if (msg.type !== "run" && msg.type !== "forecast") ws.send(message);
     });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("ws-status")).toHaveText("Live");
+  socket!.send(JSON.stringify({ type: "run", data: { ...replay, forecasts_made: undefined, forecasts_skipped: undefined } }));
+  await expect(page.getByTestId("forecast-chart-card")).toContainText("Forecasts: \u2014 made \u00b7 \u2014 skipped");
+  socket!.send(JSON.stringify({ type: "forecast", data: { run_id: replay.run_id, cutoff: replay.replay_start, skipped: true } }));
+  await expect(page.getByTestId("forecast-status")).toHaveText("forecast skipped: missing fraction unavailable");
+  await expect(page.getByTestId("forecast-chart-card")).not.toContainText("0% missing");
+});
+
+test("record uses this test's run, complete timeline, recorded config and JSON export", async ({ page, request, replay }) => {
+  const proposal = await activeProposal(request, replay);
+  const response = await request.post(`${API}/proposals/${proposal.id}/approve`, { headers: headers() });
+  expect(response.ok()).toBe(true);
+  await page.goto(`/record?run=${replay.run_id}`);
+  await expect(page.getByTestId("chain-status-badge")).toContainText("Chain complete");
+  await expect(page.getByTestId("record-timelines")).toContainText("1. Forecast / alert");
+  await expect(page.getByTestId("record-timelines")).toContainText("5. Observed outcome");
+  await expect(page.getByText("Policy recorded for this run", { exact: true })).toBeVisible();
+  await expect(page.getByText(/drone_mode=fake/)).toContainText("agent_mode=stub");
+  const record = await (await request.get(`${API}/runs/${replay.run_id}/record`)).json();
+  expect(record.events.filter((e: ActionEvent) => e.event === "run_config")).toHaveLength(1);
+  expect(record.settings).toEqual(record.run_config.settings);
+  await capture(page, "record.png");
+  const downloading = page.waitForEvent("download");
+  await page.getByTestId("btn-export-record").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(`forewarn-record-${replay.run_id}.json`);
+  const parsed = JSON.parse(fs.readFileSync((await download.path())!, "utf8"));
+  expect(parsed.run.run_id).toBe(replay.run_id);
+  expect(parsed.events.length).toBeGreaterThan(0);
+  expect(parsed.proposals.some((p: Proposal) => p.id === proposal.id)).toBe(true);
+  expect(parsed.settings).toEqual(record.run_config.settings);
+});
+
+test("backtest held-out cards match final.csv and chart data, with qualified methodology", async ({ page }) => {
+  await page.goto("/backtest");
+  await expect(page.getByText(/no tuning after the held-out run; the loss-of-signal rule was added afterwards and is not in these numbers/)).toBeVisible();
+  const csv = fs.readFileSync(path.join(ROOT, "m3_out", "final.csv"), "utf8").trim().split(/\r?\n/);
+  const columns = csv[0].split(",");
+  const rows = csv.slice(1).map((line) => Object.fromEntries(line.split(",").map((v, i) => [columns[i], v])));
+  for (const sid of ["2.1.2", "3.3.1"]) {
+    const card = page.getByTestId(`holdout-card-${sid}`);
+    const row = rows.find((r) => r.scenario === sid && r.profile === "REVIEW")!;
+    expect(row).toBeTruthy();
+    await expect(card).toContainText(`${Number(row.lead_s).toFixed(1)} s`);
+    await expect(card).toContainText(`${row.episodes_true}/${row.episodes} (${(Number(row.precision) * 100).toFixed(1)}%)`);
+    await expect(card).toContainText(`${(Number(row.coverage) * 100).toFixed(1)}%`);
+    await expect(card).toContainText(`${Number(row.mae_q50).toFixed(2)} dB`);
+    await expect(card).toContainText(`${Number(row.mae_naive).toFixed(2)} dB`);
+    await expect(card.locator("svg polyline").first()).toBeVisible();
   }
-}
+  await capture(page, "backtest.png");
+});
 
-test.describe.serial("SIEVAXIS Forewarn M6 E2E", () => {
-  let approvedRunId = "";
+test("failed backtest series request displays an error", async ({ page }) => {
+  await page.route("**/backtest/2.1.2/series?*", (route) => route.fulfill({
+    status: 503, contentType: "application/json", body: JSON.stringify({ detail: "series unavailable" }),
+  }));
+  await page.goto("/backtest");
+  await expect(page.getByRole("alert")).toContainText("Series 2.1.2: series unavailable");
+});
 
-  test("1. All 4 routes render with no console errors, tabs navigate, Live indicator on", async ({
-    page,
-  }) => {
-    const consoleErrors: string[] = [];
-    page.on("console", (msg) => {
-      if (msg.type() === "error") consoleErrors.push(msg.text());
-    });
-    page.on("pageerror", (err) => consoleErrors.push(String(err)));
-
-    await page.goto("/");
-    await expect(page.getByTestId("ws-status")).toContainText("Live");
-
-    await page.getByRole("link", { name: "Backtest" }).click();
-    await expect(page).toHaveURL(/\/backtest$/);
-    await expect(page.getByTestId("holdout-card-2.1.2")).toBeVisible();
-
-    await page.getByRole("link", { name: "Assurance Record" }).click();
-    await expect(page).toHaveURL(/\/record$/);
-    await expect(page.getByTestId("record-run-select")).toBeVisible();
-
-    await page.getByRole("link", { name: "System" }).click();
-    await expect(page).toHaveURL(/\/system$/);
-    await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
-    await page.screenshot({
-      path: path.join(M6_OUT, "system.png"),
-      fullPage: true,
-    });
-
-    await page.getByRole("link", { name: "Mission Control" }).click();
-    await expect(page).toHaveURL(/\/$/);
-
-    expect(consoleErrors).toEqual([]);
-  });
-
-  test("2. Start 2.1.1 at 10x, telemetry & forecast update, modal Esc/reopen/Approve -> Mode observed", async ({
-    page,
-  }) => {
-    await signIn(page, "ibrahim");
-    await startScenario211Ui(page);
-
-    approvedRunId = (await page.getByTestId("active-run-id").textContent())?.trim() || "";
-    expect(approvedRunId).toMatch(/^run-/);
-
-    // Telemetry and forecast update
-    await expect(page.getByTestId("kpi-cn0")).not.toHaveText("—", { timeout: 20_000 });
-    await expect(page.getByTestId("forecast-status")).not.toHaveText(
-      "waiting for first forecast",
-      { timeout: 45_000 }
-    );
-
-    // Wait for proposal (2.1.1 from data_start at 10x takes ~110-140s to reach 07:15:45)
-    await expect(page.getByTestId("btn-approve")).toBeVisible({ timeout: 200_000 });
-    await expect(page.getByTestId("proposal-status-badge")).toContainText(
-      "Pending approval"
-    );
-
-    // Open modal, screenshot modal, Esc closes it
-    await page.getByTestId("btn-approve").click();
-    await expect(page.getByTestId("approval-modal")).toBeVisible();
-    await page.screenshot({
-      path: path.join(M6_OUT, "approval_modal.png"),
-      fullPage: true,
-    });
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("approval-modal")).toBeHidden();
-
-    // Reopen and Confirm
-    await page.getByTestId("btn-approve").click();
-    await expect(page.getByTestId("approval-modal")).toBeVisible();
-    await page.getByTestId("btn-modal-confirm").click();
-    await expect(page.getByTestId("modal-success")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("btn-modal-cancel").click();
-
-    // Final state Mode observed + execution card latencies + event log
-    await expect(page.getByTestId("proposal-status-badge")).toContainText(
-      "Mode observed",
-      { timeout: 15_000 }
-    );
-    await expect(page.getByTestId("exec-ack")).toContainText("ms");
-    await expect(page.getByTestId("exec-observed")).toContainText("ms");
-
-    await expect(page.getByTestId("event-log-body")).toContainText("Operator approved");
-    await expect(page.getByTestId("event-log-body")).toContainText("Command dispatching");
-    await expect(page.getByTestId("event-log-body")).toContainText("Autopilot ACK accepted");
-    await expect(page.getByTestId("event-log-body")).toContainText("Mode observed");
-
-    await page.screenshot({
-      path: path.join(M6_OUT, "mission_control.png"),
-      fullPage: true,
-    });
-
-    await stopActiveReplay(page);
-  });
-
-  test("3. Reject proposal -> state Rejected, no dispatching event", async ({
-    page,
-  }) => {
-    await signIn(page, "ibrahim");
-    await startScenario211NearAlert(page);
-
-    await expect(page.getByTestId("btn-reject")).toBeVisible({ timeout: 60_000 });
-    await page.getByTestId("btn-reject").click();
-    await expect(page.getByTestId("approval-modal")).toBeVisible();
-    await page.getByTestId("btn-modal-confirm").click();
-    await expect(page.getByTestId("modal-success")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("btn-modal-cancel").click();
-
-    await expect(page.getByTestId("proposal-status-badge")).toContainText("Rejected");
-    await expect(page.getByTestId("event-log-body")).toContainText("Operator rejected");
-    await expect(page.getByTestId("event-log-body")).not.toContainText("Command dispatching");
-
-    await stopActiveReplay(page);
-  });
-
-  test("4. Override: LAND -> operator_override proposal reaches Mode observed with LAND", async ({
-    page,
-  }) => {
-    await signIn(page, "ibrahim");
-    await startScenario211NearAlert(page);
-
-    await expect(page.getByTestId("btn-override-land")).toBeVisible({ timeout: 60_000 });
-    await page.getByTestId("btn-override-land").click();
-    await expect(page.getByTestId("approval-modal")).toBeVisible();
-    await page.getByTestId("btn-modal-confirm").click();
-    await expect(page.getByTestId("modal-success")).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId("btn-modal-cancel").click();
-
-    await expect(page.getByTestId("proposal-status-badge")).toContainText(
-      "Mode observed",
-      { timeout: 15_000 }
-    );
-    await expect(page.getByTestId("proposal-action")).toHaveText("LAND");
-    await expect(page.getByTestId("event-log-body")).toContainText("Operator override (LAND)");
-
-    await stopActiveReplay(page);
-  });
-
-  test("5. Proposal expiry or alert-cleared 409 gate", async ({ page }) => {
-    await signIn(page, "ibrahim");
-    await startScenario211NearAlert(page);
-
-    await expect(page.getByTestId("btn-approve")).toBeVisible({ timeout: 60_000 });
-    // Wait up to 36 s for TTL expiry (30 s TTL) or alert-cleared state
-    let outcome = "";
-    const deadline = Date.now() + 36_000;
-    while (Date.now() < deadline) {
-      const badge =
-        (await page.getByTestId("proposal-status-badge").textContent())?.trim() || "";
-      if (badge.includes("Expired")) {
-        outcome = "expired";
-        break;
-      }
-      const clearedText = await page
-        .getByText("alert cleared: approval will be refused")
-        .isVisible()
-        .catch(() => false);
-      if (clearedText) {
-        await page.getByTestId("btn-approve").click();
-        await page.getByTestId("btn-modal-confirm").click();
-        await expect(page.getByTestId("modal-error")).toContainText(
-          "refused by the safety gate"
-        );
-        outcome = "alert_cleared_409";
-        await page.getByTestId("btn-modal-cancel").click();
-        break;
-      }
-      await page.waitForTimeout(1000);
-    }
-
-    expect(["expired", "alert_cleared_409"]).toContain(outcome);
-    if (outcome === "expired") {
-      await expect(page.getByTestId("btn-approve")).toBeHidden();
-    }
-    fs.writeFileSync(
-      path.join(M6_OUT, "expiry_outcome.json"),
-      JSON.stringify({ outcome }, null, 2)
-    );
-
-    await stopActiveReplay(page);
-  });
-
-  test("6. Without operator signed in, buttons are disabled and show System link", async ({
-    page,
-  }) => {
-    await page.goto("/system");
-    const signOutBtn = page.getByTestId("btn-sign-out");
-    if (await signOutBtn.isVisible().catch(() => false)) {
-      await signOutBtn.click();
-    }
-    await startScenario211NearAlert(page);
-    await expect(page.getByTestId("btn-approve")).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByTestId("btn-approve")).toBeDisabled();
-    await expect(page.getByTestId("signin-link-in-proposal")).toBeVisible();
-    await expect(page.getByTestId("signin-link-in-proposal")).toHaveAttribute(
-      "href",
-      "/system"
-    );
-
-    await stopActiveReplay(page);
-  });
-
-  test("7. /record shows timeline stages, event table, and valid JSON export", async ({
-    page,
-  }) => {
-    expect(approvedRunId).toBeTruthy();
-    await page.goto(`/record?run=${encodeURIComponent(approvedRunId)}`);
-    await expect(page.getByTestId("chain-status-badge")).toContainText("Chain complete");
-    await expect(page.getByTestId("record-timelines")).toContainText("1. Forecast / alert");
-    await expect(page.getByTestId("record-timelines")).toContainText("5. Observed outcome");
-    await expect(page.getByTestId("event-log-body")).toContainText("Mode observed");
-
-    await page.screenshot({
-      path: path.join(M6_OUT, "record.png"),
-      fullPage: true,
-    });
-
-    const downloadPromise = page.waitForEvent("download");
-    await page.getByTestId("btn-export-record").click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe(`forewarn-record-${approvedRunId}.json`);
-    const dlPath = await download.path();
-    expect(dlPath).toBeTruthy();
-    const parsed = JSON.parse(fs.readFileSync(dlPath!, "utf-8")) as {
-      events: unknown[];
-      proposals: unknown[];
-    };
-    expect(Array.isArray(parsed.events) && parsed.events.length > 0).toBe(true);
-    expect(Array.isArray(parsed.proposals) && parsed.proposals.length > 0).toBe(true);
-  });
-
-  test("8. /backtest shows both held-out cards matching final.csv and renders charts", async ({
-    page,
-  }) => {
-    await page.goto("/backtest");
-    const c212 = page.getByTestId("holdout-card-2.1.2");
-    const c331 = page.getByTestId("holdout-card-3.3.1");
-    await expect(c212).toBeVisible();
-    await expect(c331).toBeVisible();
-
-    await expect(c212).toContainText("21.0 s");
-    await expect(c212).toContainText("1/1 (100.0%)");
-    await expect(c212).toContainText("67.3%");
-    await expect(c212).toContainText("2.61 dB");
-    await expect(c212).toContainText("2.53 dB");
-
-    await expect(c331).toContainText("331.0 s");
-    await expect(c331).toContainText("2/6 (33.3%)");
-    await expect(c331).toContainText("76.6%");
-    await expect(c331).toContainText("0.86 dB");
-    await expect(c331).toContainText("0.91 dB");
-
-    // Charts render SVG polylines
-    await expect(c212.locator("svg polyline").first()).toBeVisible({ timeout: 15_000 });
-    await expect(c331.locator("svg polyline").first()).toBeVisible({ timeout: 15_000 });
-
-    await page.screenshot({
-      path: path.join(M6_OUT, "backtest.png"),
-      fullPage: true,
-    });
-  });
-
-  test("9. Copilot chip calls /copilot and shows answer or unavailable message", async ({
-    page,
-  }) => {
-    await page.goto("/");
-    await page.getByTestId("copilot-toggle").click();
-    await page.getByRole("button", { name: "Why ALT_HOLD and not RTL?" }).click();
-    await expect(page.getByTestId("copilot-messages")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("copilot-messages")).not.toHaveText("…", {
-      timeout: 30_000,
-    });
-    const text = (await page.getByTestId("copilot-messages").textContent()) || "";
-    expect(text.length).toBeGreaterThan(25);
-  });
+test("copilot assistant bubble gets response text after POST completes", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("copilot-toggle").click();
+  const responded = page.waitForResponse((r) => r.url() === `${API}/copilot` && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Why ALT_HOLD and not RTL?" }).click();
+  const response = await responded;
+  expect(response.ok()).toBe(true);
+  await response.finished();
+  await expect(page.getByTestId("copilot-assistant").last()).toHaveText(/\S.{10,}/);
+  await expect(page.getByTestId("copilot-assistant").last()).not.toHaveText("Why ALT_HOLD and not RTL?");
 });

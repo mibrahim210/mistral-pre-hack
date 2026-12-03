@@ -156,6 +156,7 @@ export function CopilotDrawer() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
+                  data-testid={`copilot-${m.role}`}
                   className={`rounded-md p-3 font-body text-body-sm whitespace-pre-wrap ${
                     m.role === "user"
                       ? "bg-primary/10 text-deep-ink self-end max-w-[90%]"
