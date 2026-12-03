@@ -5,6 +5,7 @@ import { formatUtcTime } from "@/lib/time";
 
 const EVENT_LABELS: Record<string, string> = {
   run_started: "Run started",
+  run_config: "Run configuration recorded",
   run_stopped: "Run stopped",
   run_finished: "Run finished",
   run_shutdown: "Run shutdown",
@@ -47,6 +48,29 @@ export function summarizeEventDetail(ev: ActionEvent): string {
           `Scenario ${d.scenario_id ?? "?"} at ${d.speed ?? "?"}×`
         );
         break;
+      case "run_config": {
+        const settings =
+          d.settings && typeof d.settings === "object"
+            ? (d.settings as Record<string, unknown>)
+            : null;
+        const thresh =
+          typeof settings?.threshold_dbhz === "number"
+            ? Number.isInteger(settings.threshold_dbhz)
+              ? `${settings.threshold_dbhz} dB-Hz`
+              : `${settings.threshold_dbhz.toFixed(1)} dB-Hz`
+            : "—";
+        const ttl =
+          typeof settings?.ttl_s === "number" ? `${settings.ttl_s} s` : "—";
+        const agentLabel =
+          d.agent_mode === "stub"
+            ? "stub"
+            : String(d.mistral_model || d.agent_mode || "—");
+        const droneLabel = String(d.drone_mode || "—");
+        parts.push(
+          `Run configuration recorded · threshold ${thresh} · TTL ${ttl} · agent ${agentLabel} · drone ${droneLabel}`
+        );
+        break;
+      }
       case "baseline":
         parts.push(
           `Baseline C/N0 ${typeof d.cn0 === "number" ? d.cn0.toFixed(1) : "?"} dB-Hz · ${typeof d.sats === "number" ? d.sats.toFixed(0) : "?"} sats`
@@ -204,7 +228,19 @@ export function EventLogTable({
                     </span>
                   </td>
                   <td className="py-3 pl-4 font-body text-body-sm text-text-secondary">
-                    {summarizeEventDetail(ev)}
+                    <div>{summarizeEventDetail(ev)}</div>
+                    {ev.event === "run_config" && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer font-label text-label-md text-primary hover:underline select-none">
+                          details
+                        </summary>
+                        <pre className="mt-1 p-2 rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-text-secondary whitespace-pre-wrap break-all max-w-full overflow-x-auto">
+                          {typeof ev.detail === "string"
+                            ? ev.detail
+                            : JSON.stringify(ev.detail, null, 2)}
+                        </pre>
+                      </details>
+                    )}
                   </td>
                 </tr>
               ))

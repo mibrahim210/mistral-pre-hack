@@ -30,3 +30,8 @@
 - Converted `frontend/components/CopilotDrawer.tsx` from a `fixed bottom-4 right-4` floating drawer to a collapsible inline card.
 - Moved `<CopilotDrawer />` in `frontend/app/page.tsx` into the left column directly under `<TacticalMapCard />` so nothing can overlap `ProposalCard`.
 - Added bounding-box non-overlap assertion between `copilot-drawer` and `agent-proposal-card` in `frontend/e2e/copilot.spec.ts`.
+
+## Item 5 — Event log `run_config` formatting (2026-12-03)
+
+- Mapped `run_config` in `frontend/components/EventLogTable.tsx` to `"Run configuration recorded"`.
+- Summarized `run_config` detail as `"Run configuration recorded · threshold 22 dB-Hz · TTL 30 s · agent mistral-large-4-0 · drone fake"` (using `stub` when `agent_mode === "stub"`), plus a collapsible `<details>` block (`summary` = `"details"`) rendering wrapped JSON with zero horizontal overflow.
