@@ -35,3 +35,14 @@
 
 - Mapped `run_config` in `frontend/components/EventLogTable.tsx` to `"Run configuration recorded"`.
 - Summarized `run_config` detail as `"Run configuration recorded · threshold 22 dB-Hz · TTL 30 s · agent mistral-large-4-0 · drone fake"` (using `stub` when `agent_mode === "stub"`), plus a collapsible `<details>` block (`summary` = `"details"`) rendering wrapped JSON with zero horizontal overflow.
+
+## Item 6 — Langfuse evidence JSON re-verified (2026-12-03)
+
+- Re-queried approved Large 4 trace `70c5b35ae267c5f7ce59f0bab68b5114` (`run-20261203T182256-6ca9`, `prop-57a2fa6c07`, `ALT_HOLD`, `mode_observed`) via Langfuse Cloud v2 observations (`fields=core,basic,io,usage,metadata,model`), v2 tag filters, and v3 scores (`GET /api/public/v3/scores`), and saved the complete self-consistent JSON to `m8_out/langfuse-trace-verified.json` (and updated `m7_out/langfuse-approved-check.json`):
+  - `session_matches_run_id`: `true` (`run-20261203T182256-6ca9`)
+  - `verified_tags`: `["forewarn", "forecast"]`
+  - `mistral_decide`: `type="GENERATION"`, `model="mistral-large-4-0"`, `usageDetails={"input": 740, "output": 1382, "total": 2122}`
+  - `scores`: `execution_outcome=1`, `human_decision=1`
+  - `thinking_hits`: `[]`
+- Direct trace URL for user UI confirmation: `https://cloud.langfuse.com/project/cmx7ecjj10246ad0e9hxtx4de/traces/70c5b35ae267c5f7ce59f0bab68b5114`.
+- Added `m8_out/` to `.gitignore`.
