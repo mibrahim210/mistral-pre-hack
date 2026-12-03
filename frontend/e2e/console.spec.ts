@@ -310,15 +310,19 @@ test("record uses this test's run, complete timeline, recorded config and JSON e
   expect(parsed.settings).toEqual(record.run_config.settings);
 });
 
-test("backtest held-out cards match final.csv and chart data, with qualified methodology", async ({ page }) => {
+test("backtest held-out cards match final.csv and chart data, with qualified methodology", async ({ page, request }) => {
   await page.goto("/backtest");
   await expect(page.getByText(/no tuning after the held-out run; the loss-of-signal rule was added afterwards and is not in these numbers/)).toBeVisible();
   const csv = fs.readFileSync(path.join(ROOT, "m3_out", "final.csv"), "utf8").trim().split(/\r?\n/);
   const columns = csv[0].split(",");
   const rows = csv.slice(1).map((line) => Object.fromEntries(line.split(",").map((v, i) => [columns[i], v])));
-  for (const sid of ["2.1.2", "3.3.1"]) {
+  const backtest = await (await request.get(`${API}/backtest`)).json();
+  const heldOut = backtest.rows.filter((r: { split: string; profile: string }) => r.split === "holdout" && r.profile === "REVIEW");
+  expect(heldOut.length).toBeGreaterThan(0);
+  for (const expected of heldOut) {
+    const sid = expected.scenario;
     const card = page.getByTestId(`holdout-card-${sid}`);
-    const row = rows.find((r) => r.scenario === sid && r.profile === "REVIEW")!;
+    const row = rows.find((r) => r.run_id === expected.run_id)!;
     expect(row).toBeTruthy();
     await expect(card).toContainText(`${Number(row.lead_s).toFixed(1)} s`);
     await expect(card).toContainText(`${row.episodes_true}/${row.episodes} (${(Number(row.precision) * 100).toFixed(1)}%)`);
