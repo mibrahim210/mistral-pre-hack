@@ -79,6 +79,7 @@ services:
     restart: unless-stopped
     profiles: ["copilot"]
     image: registry.librechat.ai/librechat-ai/librechat:v0.8.9
+    user: "1000:1000"
     env_file: .env
     environment:
       HOST: 0.0.0.0
@@ -104,7 +105,7 @@ services:
       meilisearch:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3080/"]
       interval: 10s
       timeout: 5s
       retries: 30

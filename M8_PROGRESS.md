@@ -180,5 +180,11 @@
 - Routed all 3D overlay pills in `SimulatorViewport.tsx` through `resolvePillCollisions()` and rendered SVG leader lines connecting displaced pills back to their anchor dots/points.
 - Added collision Playwright test in `frontend/e2e/camera.spec.ts` (two dots 10 px apart + EW zone + corridor stacked on the same pixel → zero pairwise box intersections, leader line present): **6 passed, 0 failed** (`9.5 s`).
 
+## Item 7 — LibreChat Docker healthcheck (`docker-compose.yml`) (2026-12-03)
+
+- Set `user: "1000:1000"` (avoiding `unable to find user node` containerd passwd lookup) and replaced healthcheck with plain HTTP check `["CMD", "wget", "-qO-", "http://localhost:3080/"]`.
+- Recreated `forewarn-librechat-1`; `docker compose --profile copilot ps` reports all **6/6** services `running (healthy)`.
+
+
 
 
