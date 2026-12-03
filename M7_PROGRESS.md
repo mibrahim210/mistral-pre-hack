@@ -95,3 +95,18 @@ Proceed to STEP 1: copilot refusal check, LibreChat status note (since `LIBRECHA
 
 ### Next step
 Proceed to STEP 2: add timing instrumentation (no behavior change) to `agent.py` and measure 5 alert→proposal cycles on scenario `2.1.1` (`AGENT_MODE=mistral`, speed 2, start ~11 min before attack window).
+
+## STEP 2 — Measure alert→proposal latency (2026-12-03)
+
+- Added non-behavioural timing/logging instrumentation in `backend/app/agent.py` (`client_init_ms`, `mistral_call_s`, `prompt_tokens`, `output_tokens`, `reasoning_tokens`, `validate_ms`). Rebuilt `backend`; all **54/54** backend tests pass (`3.39s`).
+- Ran 5 alert→proposal cycles on scenario `2.1.1` (`AGENT_MODE=mistral`, `DRONE_MODE=fake`, `mistral-large-4-0`, `reasoning_effort="low"`, speed `2`, start `2025-09-17T07:14:20Z`; each proposal rejected via operator API and replay stopped). Raw output saved to `m7_out/latency-baseline.json`.
+- **Baseline results (5 cycles):**
+  - Total alert→proposal (`proposed.wall_ts - alert_raised.wall_ts`): **median 16.141 s** (range **10.948–23.383 s**)
+  - Mistral API call (`client.chat.complete`): **median 16.106 s** (range **10.916–21.947 s**)
+  - Client init (`Mistral(...)`): **median 13.5 ms** (range **10.3–38.8 ms**)
+  - JSON validation (`Decision.model_validate_json`): **median 0.040 ms** (range **0.020–3.201 ms**)
+  - Output tokens (`completion_tokens`): **median 2051** (range **1453–2317**); `reasoning_tokens` not reported separately by the SDK usage object (included in `completion_tokens`).
+- **Conclusion:** Yes — the Mistral Large 4 API call accounts for **>99.7%** of warm alert→proposal latency (the remaining ~30–60 ms is DB/event/validation overhead; cycle 1 had a ~5.6 s one-time cold import/TLS startup).
+
+### Next step
+Proceed to STEP 3: evaluate safe latency reductions (lazy module-level Mistral client reuse; evaluate whether `max_tokens` helps without breaking JSON validity across 5 cycles).

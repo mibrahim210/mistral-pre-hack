@@ -5,6 +5,7 @@ comes from the backend's evidence record, never from the model.
 """
 import json
 import logging
+import time
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -60,13 +61,29 @@ def text_of(content) -> str:
 def _call_mistral(evidence: dict) -> str:
     from mistralai.client import Mistral
     s = get_settings()
+    t_init0 = time.perf_counter()
     client = Mistral(api_key=s.mistral_api_key)
+    client_init_ms = (time.perf_counter() - t_init0) * 1000.0
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Evidence:\n" + json.dumps(evidence, default=str, indent=1)}]
+    t_call0 = time.perf_counter()
     resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
                                 response_format={"type": "json_object"}, reasoning_effort="low")
+    mistral_call_s = time.perf_counter() - t_call0
     text = text_of(resp.choices[0].message.content)
     usage = getattr(resp, "usage", None)
+    prompt_tokens = getattr(usage, "prompt_tokens", None) if usage else None
+    output_tokens = getattr(usage, "completion_tokens", None) if usage else None
+    reasoning_tokens = (
+        getattr(usage, "reasoning_tokens", None)
+        or getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
+    ) if usage else None
+    log.info(
+        "agent.timing run_id=%s episode=%s client_init_ms=%.1f mistral_call_s=%.3f "
+        "prompt_tokens=%s output_tokens=%s reasoning_tokens=%s",
+        evidence.get("run_id"), evidence.get("episode"), client_init_ms, mistral_call_s,
+        prompt_tokens, output_tokens, reasoning_tokens,
+    )
     langfuse.update_current_generation(
         model=s.mistral_model, input=messages, output=text,
         usage_details={"input": getattr(usage, "prompt_tokens", 0),
@@ -86,7 +103,11 @@ def decide(evidence: dict, mode: str = "mistral") -> tuple[Decision | None, str 
     """Return (decision, error). Invalid model output gives (None, error) and no proposal."""
     try:
         text = _stub(evidence) if mode == "stub" else _call_mistral(evidence)
+        t_val0 = time.perf_counter()
         decision = Decision.model_validate_json(text)
+        validate_ms = (time.perf_counter() - t_val0) * 1000.0
+        log.info("agent.validate run_id=%s episode=%s validate_ms=%.3f",
+                 evidence.get("run_id"), evidence.get("episode"), validate_ms)
         langfuse.update_current_span(output=decision.model_dump())
         return decision, None
     except ValidationError as exc:
