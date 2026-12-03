@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, PlayCircle, Square } from "lucide-react";
 import { apiJson } from "@/lib/api";
 import {
@@ -45,7 +45,8 @@ export default function MissionControlPage() {
   const [jumpBeforeAttack, setJumpBeforeAttack] = useState<boolean>(true);
   const [controlBusy, setControlBusy] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
-  const [modalAction, setModalAction] = useState<DecisionAction | null>(null);
+  const [modal, setModal] = useState<{ kind: DecisionAction; proposalId: string } | null>(null);
+  const modalSnapshot = useRef<Proposal | null>(null);
   const [nowWallMs, setNowWallMs] = useState<number | null>(null);
 
   useEffect(() => {
@@ -118,6 +119,10 @@ export default function MissionControlPage() {
   };
 
   const latestProposal: Proposal | null = proposals.length > 0 ? proposals[0] : null;
+  const modalProposal = modal
+    ? proposals.find((p) => p.id === modal.proposalId) ??
+      (modalSnapshot.current ? { ...modalSnapshot.current, state: "unavailable" } : null)
+    : null;
   const nowWallS = (nowWallMs ?? 0) / 1000;
 
   // KPI calculations
@@ -419,7 +424,11 @@ export default function MissionControlPage() {
               nowWallS={nowWallS}
               operatorSignedIn={Boolean(operator)}
               lastAgentNote={lastAgentNote}
-              onChooseDecision={(act) => setModalAction(act)}
+              onChooseDecision={(kind) => {
+                if (!latestProposal) return;
+                modalSnapshot.current = latestProposal;
+                setModal({ kind, proposalId: latestProposal.id });
+              }}
             />
 
             <ExecutionCard proposal={latestProposal} events={events} />
@@ -431,14 +440,15 @@ export default function MissionControlPage() {
 
       <CopilotDrawer />
 
-      {modalAction && latestProposal && operator && (
+      {modal && modalProposal && operator && (
         <ApprovalModal
-          proposal={latestProposal}
-          action={modalAction}
+          key={`${modal.kind}:${modal.proposalId}`}
+          proposal={modalProposal}
+          action={modal.kind}
           run={run}
           operator={operator}
           nowWallS={nowWallS}
-          onClose={() => setModalAction(null)}
+          onClose={() => setModal(null)}
           onResult={handleModalResult}
         />
       )}

@@ -34,6 +34,7 @@ export function ApprovalModal({
 
   const ttlLeft = Math.max(0, proposal.expires_wall - nowWallS);
   const ttlZero = ttlLeft <= 0;
+  const decisionAvailable = proposal.state === "proposed" && run?.run_id === proposal.run_id;
 
   useEffect(() => {
     confirmRef.current?.focus();
@@ -78,7 +79,7 @@ export function ApprovalModal({
     Boolean(run?.alert_active) && run?.episode === proposal.episode;
 
   const handleConfirm = async () => {
-    if (sending || ttlZero || successMsg) return;
+    if (sending || ttlZero || successMsg || !decisionAvailable) return;
     setSending(true);
     setErrorMsg(null);
     try {
@@ -174,6 +175,10 @@ export function ApprovalModal({
         </p>
 
         <dl className="bg-surface-inner border border-border rounded-md p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1 sm:col-span-2">
+            <dt className="label-field">PROPOSAL ID</dt>
+            <dd className="font-mono text-mono-sm" data-testid="modal-proposal-id">{proposal.id}</dd>
+          </div>
           <div className="flex flex-col gap-1">
             <dt className="label-field">PROPOSED ACTION</dt>
             <dd className="font-mono text-mono-md text-deep-ink">
@@ -227,6 +232,12 @@ export function ApprovalModal({
           </div>
         </dl>
 
+        {!decisionAvailable && !successMsg && (
+          <p role="status" data-testid="modal-unavailable">
+            This proposal is no longer proposed ({proposal.state}); confirmation is disabled.
+          </p>
+        )}
+
         {successMsg && (
           <div
             role="status"
@@ -264,7 +275,7 @@ export function ApprovalModal({
             <button
               ref={confirmRef}
               type="button"
-              disabled={sending || ttlZero}
+              disabled={sending || ttlZero || !decisionAvailable}
               onClick={() => void handleConfirm()}
               data-testid="btn-modal-confirm"
               className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
