@@ -223,6 +223,21 @@
 
 - Set `OMP_NUM_THREADS=2` and `MKL_NUM_THREADS=2` in `.env` (keeping `${...:-4}` default in `docker-compose.yml`).
 
+## Item 8 — Final Verification & Cleanup (2026-12-03)
+
+- **Automated test suites:**
+  - Bridge (`drone_bridge/tests/`): **20 passed, 0 failed** (`3.85 s`).
+  - Backend (`backend/tests/`): **66 passed, 0 failed** (`5.45 s`).
+  - Frontend Playwright (`frontend/e2e/`, `AGENT_MODE=stub`, 0 skipped): **27/27 passed** (`5.8 m`) and **27/27 passed** (`3.7 m`) (one interim run had a transient 30 s `/record` timeout, immediately followed by a clean 27/27 pass).
+- **Live bridge run (`2.1.2`, 1×, `DRONE_MODE=bridge`, `AGENT_MODE=mistral`, `OMP/MKL_NUM_THREADS=2`, `run-20261203T223950-901e`, `prop-58d18ee333`):**
+  - Context bar live: `scenario=2.1.2`, `speed=1` (both disabled while running), drift chip `"Simulated GPS drift starts at the recorded signal crossing (08:20:51 GPS)"`.
+  - `alert_raised` (`22:44:03.170` UTC) → `proposed` (`22:44:17.133` UTC): **`13.963 s`**.
+  - `approved` (`22:44:18.871` UTC) vs `disturbance_started` (`22:44:22.448` UTC): **`-3.577 s`** (approved **3.6 s before drift started**; `state="mode_observed"`, `final_mode="ALT_HOLD"`).
+  - `max_separation_m = 2.529 m`, `max_true_displacement_m = 6.279 m`.
+  - Screenshots saved: `m8_out/live-final-before.png`, `m8_out/live-final-pending.png`, `m8_out/live-final-approved.png`, `m8_out/onboard-final.png` (`485,926` B); summary in `m8_out/m8c-live-final-summary.json`.
+- **Final state:** AirSim, WSL SITL, and `drone_bridge` stopped; sleep lease released; `AGENT_MODE=mistral`, `DRONE_MODE=fake`, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`; no replay running; all **6/6** Docker services `running (healthy)`; `git status` clean.
+
+
 
 
 
