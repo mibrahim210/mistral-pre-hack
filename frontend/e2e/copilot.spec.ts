@@ -13,6 +13,15 @@ test("copilot assistant gets real text via LibreChat agent", async ({ page }) =>
   }
   await page.goto("/");
   await page.getByTestId("copilot-toggle").click();
+  const copilotBox = await page.getByTestId("copilot-drawer").boundingBox();
+  const proposalBox = await page.getByTestId("agent-proposal-card").boundingBox();
+  expect(copilotBox && proposalBox).toBeTruthy();
+  const overlaps =
+    copilotBox!.x < proposalBox!.x + proposalBox!.width &&
+    copilotBox!.x + copilotBox!.width > proposalBox!.x &&
+    copilotBox!.y < proposalBox!.y + proposalBox!.height &&
+    copilotBox!.y + copilotBox!.height > proposalBox!.y;
+  expect(overlaps).toBe(false);
   const responded = page.waitForResponse((r) => r.url() === `${API}/copilot` && r.request().method() === "POST", { timeout: 120_000 });
   await page.getByRole("button", { name: "Why ALT_HOLD and not RTL?" }).click();
   const response = await responded;

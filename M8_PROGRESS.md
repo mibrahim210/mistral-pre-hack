@@ -24,3 +24,9 @@
 - Added `DOMAIN BRIEF` (covering `ALT_HOLD`/`LAND`, why `RTL` is disallowed under spoofing, jamming vs spoofing experimental classification, held-out backtest summary `2.1.2` / `3.3.1`, and `latest_run` fallback when no run is active) to `backend/app/copilot.py` `SYSTEM`.
 - Wrote identical instructions to `librechat/AGENT_INSTRUCTIONS.md` for the user to paste into the **"Forewarn Copilot"** agent in LibreChat (`http://localhost:3080`).
 - Extended `GET /readonly/snapshot` in `backend/app/main.py` with `latest_run` (plus its proposals and events when no run is active).
+
+## Item 4 — Copilot layout (left-column card under Tactical Map) (2026-12-03)
+
+- Converted `frontend/components/CopilotDrawer.tsx` from a `fixed bottom-4 right-4` floating drawer to a collapsible inline card.
+- Moved `<CopilotDrawer />` in `frontend/app/page.tsx` into the left column directly under `<TacticalMapCard />` so nothing can overlap `ProposalCard`.
+- Added bounding-box non-overlap assertion between `copilot-drawer` and `agent-proposal-card` in `frontend/e2e/copilot.spec.ts`.

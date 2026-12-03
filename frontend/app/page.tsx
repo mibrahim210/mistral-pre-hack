@@ -379,6 +379,8 @@ export default function MissionControlPage() {
               separationM={sepM}
               disturbanceActive={Boolean(droneState?.disturbance_active)}
             />
+
+            <CopilotDrawer />
           </div>
 
           {/* Right Column (40%) */}
@@ -465,8 +467,6 @@ export default function MissionControlPage() {
 
         <EventLogTable events={events} limit={40} newestFirst />
       </main>
-
-      <CopilotDrawer />
 
       {modal && modalProposal && operator && (
         <ApprovalModal

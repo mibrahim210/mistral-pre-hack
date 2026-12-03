@@ -96,8 +96,8 @@ export function CopilotDrawer() {
 
   return (
     <aside
-      aria-label="Read-only Copilot drawer"
-      className="fixed bottom-4 right-4 z-40 w-[400px] max-w-[calc(100vw-2rem)] bg-surface-card border border-border-strong rounded-card overflow-hidden shadow-lg"
+      aria-label="Read-only Copilot"
+      className="bg-surface-card border border-border rounded-card overflow-hidden"
       data-testid="copilot-drawer"
     >
       <div className="bg-header-bg text-on-header px-4 py-1 flex items-center justify-between gap-3">
