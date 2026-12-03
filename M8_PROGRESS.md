@@ -134,4 +134,35 @@
 
 - Added `GET /drone/camera/{name}` and `GET /drone/camera/{name}/frame` in `backend/app/main.py` proxying to `drone-bridge` with `X-Bridge-Token`, 2 s timeout, `image/png`, `Cache-Control: no-store`, and `X-Frame-Meta` exposed via `Access-Control-Expose-Headers`.
 - Returns `404 {"detail": "no simulator in fake mode"}` in fake mode and `503` (never echoing the token) when the bridge is down.
-- Added `backend/tests/test_camera_proxy.py`; all backend tests pass.
+- Added `backend/tests/test_camera_proxy.py`; all backend tests pass (**63 passed in 3.10 s**).
+
+## STEP 4 & 4b — Frontend 3D `SimulatorViewport`, projection, Stitch overlays & tests (2026-12-03)
+
+- Added `NEXT_PUBLIC_SIM_CAMERA` build arg (default `on`) to `docker-compose.yml` and `frontend/Dockerfile`.
+- Added `frontend/lib/projection.ts` (NED → camera frame via inverse unit quaternion → pinhole pixel projection).
+- Updated `frontend/components/SimulatorViewport.tsx`:
+  - Polls `/drone/camera/chase/frame` (500 ms) and `/drone/camera/front` (1000 ms) with off-screen `Image` preload swap, `3D view | Track` toggle, and 3-failure auto-fallback to Track with `"camera unavailable"` and 10 s retry.
+  - Renders Stitch-style SVG overlays (`true path`, `GPS-reported position`, `"true = GPS"` when < 12 px, dashed `"GPS error N.N m"` connector, `"EW zone"` 15 m above ground, `"corridor"`, `ONBOARD CAM`/`EO-SIM` inset, hover/focus tooltips, and `aria-pressed` legend toggles persisted in `sessionStorage` across both 3D and Track views).
+  - Preserves exact Track view behaviour when `DRONE_MODE=fake` or `NEXT_PUBLIC_SIM_CAMERA=off`.
+- Added `frontend/e2e/camera.spec.ts` (5 tests: projection unit checks including Step 1 AirSim quaternion + 4 mocked-route E2E tests).
+- Full Playwright regression in `AGENT_MODE=stub` (0 skipped):
+  - **Run 1:** **24 passed, 0 failed, 0 skipped** (`4.6 m`).
+  - **Run 2:** **24 passed, 0 failed, 0 skipped** (`3.6 m`).
+- Restored `AGENT_MODE=mistral` and rebuilt `backend`.
+
+## STEP 5 — Live AirSim + SITL + bridge framing, accuracy, resources & Run A/B (2026-12-03)
+
+- **5a Framing (`m8_out/framing-{0,120,240}.png`):** Captured 3 yaw candidates with corridor + test EW ring (`glitch_m=0.0` confirmed restored after each). Selected **`BRIDGE_SCENE_YAW_DEG=0`** (`m8_out/framing-0.png`, 817,082 B: drone centered, corridor + EW ring + Ferris wheel clearly framed) and saved to `.env`.
+- **5c Label accuracy:** Across all 3 framing captures (`960×540`), projected `points.true` landed at `(480.0, 292.0)`, `(480.2, 291.9)`, `(479.8, 292.0)` — **≤ 2 px** error from drone body center (threshold 15 px, zero fudge offsets), visually confirmed on live screenshots.
+- **5b Resources (`m8_out/step5-resources.json`):** 90 s `m4_resources.ps1` sample during Live Run A with 3D console open and camera polling active (`t.MaxFPS 30`): CPU `93–100%` (mean `98.8%`), GPU `18–39%` (mean `29.6%`), VRAM `1,198–1,199 / 8,192 MiB`, Unreal working set `263.7–390.4 MB`.
+- **5d & 5e Live Runs A & B (`2.1.2`, 1×, `DRONE_MODE=bridge`, `AGENT_MODE=mistral`, `start = 08:16:20` GPS; `m8_out/step5-live-summary.json`):**
+  - **Run A (Approve `ALT_HOLD`, `run-20261203T213720-6aa4`, `prop-6efd6cfce3`):** alert `21:41:33.668`, drift `21:41:53.761`, proposed `21:41:58.133` (`+24.5 s`), approved `21:41:59.130` (`ack_ms=13.4 ms`, `observed_ms=20.3 ms`), `final_mode=ALT_HOLD`, `max_separation_m=14.832 m`, `max_true_displacement_m=7.424 m`.
+  - **Run B (Reject → `LOITER`, `run-20261203T214335-578d`, `prop-6a6d6c57b9`):** alert `21:47:47.438`, proposed `21:47:58.409` (`+11.0 s`, `9.1 s` before drift), rejected `21:47:58.810`, drift `21:48:07.525`, `final_mode=LOITER`, `max_separation_m=14.129 m`, `max_true_displacement_m=13.811 m`.
+  - Captured all 6 required screenshots: `m8_out/live-before.png`, `live-drafting.png`, `live-pending.png`, `live-approved.png`, `live-drift.png`, `live-rejected-drift.png`.
+- **5f Cleanup:** Stopped AirSim first, then SITL (`Ubuntu-22.04`), then bridge; released sleep lease; restored `DRONE_MODE=fake` in `.env` and recreated `backend`. Verified `/health` reports `ok=true, clickhouse=true, agent_mode="mistral", drone_mode="fake", langfuse=true`, no replay running, all containers running (`http://localhost:3080` returns `200`).
+
+## STEP 6 — Documentation & Final Commit (2026-12-03)
+
+- Wrote `M8_CAMERA_NOTES.md` covering camera settings, endpoints & `X-Frame-Meta` schema, scene settings, framing candidates, FPS/resources, label pixel accuracy, Run A/B table, test counts, known limits, and rollback steps.
+- Final state: `AGENT_MODE=mistral`, `DRONE_MODE=fake`, no AirSim/SITL/bridge running, no replay running, `git status` clean.
+
