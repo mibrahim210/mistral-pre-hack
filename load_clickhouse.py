@@ -30,6 +30,14 @@ SCENARIOS = [
      "ramped power; observed onset ~09:16, before JSON start; file ends ~09:51"),
 ]
 
+# Recorded signal crossings (GPS) from m3_out/final.csv REVIEW rows (horizon 60).
+DRIFT_STARTS = {
+    "2.1.1": "2025-09-17 07:15:35",
+    "1.8.1": "2025-09-15 14:55:25",
+    "2.1.2": "2025-09-17 08:20:51",
+    "3.3.1": "2025-09-16 09:33:56",
+}
+
 DDL_TELEMETRY = """
 CREATE TABLE gnss_telemetry (
     ts          DateTime64(3, 'UTC') COMMENT 'recorded receiver time, GPS time scale (GPS = UTC + 18 s)',
@@ -108,6 +116,13 @@ def main():
         expected[sid] = (len(df), int(df["gap"].sum()), int(df["no_obs"].sum()),
                          str(df["ts"].min()), str(df["ts"].max()))
         print(f"loaded {sid}: {len(df)} rows from {path.name}")
+
+    client.command("ALTER TABLE scenarios ADD COLUMN IF NOT EXISTS drift_start Nullable(DateTime64(3, 'UTC'))")
+    for sid, ts in DRIFT_STARTS.items():
+        client.command(
+            f"ALTER TABLE scenarios UPDATE drift_start = toDateTime64('{ts}', 3, 'UTC') "
+            f"WHERE scenario_id = '{sid}' SETTINGS mutations_sync = 1"
+        )
 
     # Acceptance check: ClickHouse must match the parquet files exactly.
     res = client.query("""

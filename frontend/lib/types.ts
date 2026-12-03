@@ -31,6 +31,7 @@ export interface ScenarioInfo {
   split: string;
   window_start: string;
   window_end: string;
+  drift_start?: string | null;
   note: string;
   data_start: string;
   data_end: string;
@@ -74,6 +75,7 @@ export interface RunSummary {
   replay_start: string;
   replay_end: string;
   window_start: string | null;
+  drift_start?: string | null;
   alert_active: boolean;
   episode: number;
   capture_suspected: boolean;

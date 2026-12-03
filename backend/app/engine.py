@@ -39,6 +39,7 @@ class Run:
     replay_start: datetime
     replay_end: datetime
     window_start: datetime | None
+    drift_start: datetime | None = None
     status: str = "running"
     cutoff: datetime | None = None
     monitor: AlertMonitor | None = None
@@ -54,6 +55,7 @@ class Run:
         return {"run_id": self.run_id, "scenario_id": self.scenario_id, "speed": self.speed,
                 "status": self.status, "cutoff": self.cutoff, "replay_start": self.replay_start,
                 "replay_end": self.replay_end, "window_start": self.window_start,
+                "drift_start": self.drift_start,
                 "alert_active": bool(m and m.active), "episode": m.episode if m else 0,
                 "capture_suspected": bool(m and m.capture),
                 "baseline_cn0": m.baseline_cn0 if m else None,
@@ -74,7 +76,8 @@ class Engine:
     async def start(self, scenario_id: str, speed: float = 1.0, start: str | None = None,
                     end: str | None = None) -> Run:
         await self.stop()
-        sc = db.query("SELECT scenario_id, window_start FROM scenarios WHERE scenario_id = {s:String}",
+        sc = db.query("SELECT scenario_id, window_start, coalesce(drift_start, window_start) AS drift_start"
+                      " FROM scenarios WHERE scenario_id = {s:String}",
                       {"s": scenario_id})
         if not sc:
             raise ValueError(f"unknown scenario {scenario_id}")
@@ -84,7 +87,8 @@ class Engine:
         r1 = _utc(end) if end else _utc(rng["b"])
         run = Run(run_id="run-" + time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:4],
                   scenario_id=scenario_id, speed=max(0.1, float(speed)), replay_start=r0,
-                  replay_end=r1, window_start=_utc(sc[0]["window_start"]))
+                  replay_end=r1, window_start=_utc(sc[0]["window_start"]),
+                  drift_start=_utc(sc[0]["drift_start"]) if sc[0].get("drift_start") is not None else _utc(sc[0]["window_start"]))
         run.monitor = AlertMonitor(
             threshold=self.s.review_threshold_dbhz, signal_loss_s=self.s.signal_loss_s,
             clear_sats_fraction=self.s.clear_sats_fraction, capture_margin_db=self.s.capture_cn0_margin_db,
@@ -142,7 +146,8 @@ class Engine:
                 run.cutoff, run.latest_obs = ts, obs
                 bus.publish("telemetry", {"run_id": run.run_id, **obs})
 
-                if (not run.disturbance_started and run.window_start and ts >= run.window_start):
+                drift_ts = run.drift_start or run.window_start
+                if (not run.disturbance_started and drift_ts and ts >= drift_ts):
                     run.disturbance_started = True
                     res = await drone.disturbance(True, run.run_id, run.scenario_id)
                     db.log_event(run.run_id, "", "disturbance_started", "system", res, recorded_ts=ts)

@@ -138,10 +138,10 @@ def backtest_series(scenario_id: str, bucket_s: int = 5):
 def scenarios():
     return db.query(
         "SELECT s.scenario_id AS scenario_id, s.attack_type AS attack_type, s.split AS split,"
-        " s.window_start AS window_start, s.window_end AS window_end, s.note AS note,"
-        " min(t.ts) AS data_start, max(t.ts) AS data_end, count() AS rows"
+        " s.window_start AS window_start, s.window_end AS window_end, s.drift_start AS drift_start,"
+        " s.note AS note, min(t.ts) AS data_start, max(t.ts) AS data_end, count() AS rows"
         " FROM scenarios s LEFT JOIN gnss_telemetry t ON t.scenario_id = s.scenario_id"
-        " GROUP BY scenario_id, attack_type, split, window_start, window_end, note ORDER BY scenario_id")
+        " GROUP BY scenario_id, attack_type, split, window_start, window_end, drift_start, note ORDER BY scenario_id")
 
 
 # ------------------------------------------------------------------ runs
@@ -160,7 +160,8 @@ async def start_run(req: RunReq):
         raise HTTPException(404, str(exc))
     db.log_event(run.run_id, "", "run_config", "system", {
         "settings": _health_settings(), "drone_mode": s.drone_mode,
-        "agent_mode": s.agent_mode, "timestral_model": s.timestral_model,
+        "agent_mode": s.agent_mode, "mistral_model": s.mistral_model,
+        "timestral_model": s.timestral_model, "drift_start": getattr(run, "drift_start", None),
         "allowed_actions": sorted(s.allowed), "trace_url": _langfuse_trace_url(),
     })
     return run.summary()

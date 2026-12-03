@@ -6,6 +6,7 @@ import { apiJson } from "@/lib/api";
 import {
   formatIsoUtc,
   formatUtcDateTime,
+  formatUtcTime,
   parseUtcMs,
 } from "@/lib/time";
 import { Proposal, RunSummary } from "@/lib/types";
@@ -74,7 +75,12 @@ export default function MissionControlPage() {
     try {
       const sc = scenarios.find((s) => s.scenario_id === selectedScenario);
       let start: string | undefined;
-      if (jumpBeforeAttack && sc) {
+      if (sc?.drift_start) {
+        const dataStartMs = parseUtcMs(sc.data_start);
+        if (dataStartMs !== null) {
+          start = formatIsoUtc(dataStartMs);
+        }
+      } else if (jumpBeforeAttack && sc) {
         const winMs = parseUtcMs(sc.window_start);
         const dataStartMs = parseUtcMs(sc.data_start);
         if (winMs !== null) {
@@ -190,6 +196,21 @@ export default function MissionControlPage() {
                 <PlayCircle className="w-4 h-4 text-primary" aria-hidden="true" />
                 <span>REPLAY · real Jammertest 2025 RF data · simulated corridor</span>
               </span>
+
+              {(run?.drift_start ?? scenarios.find((s) => s.scenario_id === selectedScenario)?.drift_start) && (
+                <span
+                  data-testid="drift-start-chip"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-inner border border-border text-text-secondary font-mono text-mono-sm tabular-nums"
+                >
+                  Simulated GPS drift starts at the recorded signal crossing (
+                  {formatUtcTime(
+                    run?.drift_start ??
+                      scenarios.find((s) => s.scenario_id === selectedScenario)?.drift_start,
+                    false
+                  )}{" "}
+                  GPS)
+                </span>
+              )}
 
               <div className="flex items-center gap-2">
                 <span className="label-field">RUN ID</span>
