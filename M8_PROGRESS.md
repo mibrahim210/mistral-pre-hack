@@ -195,6 +195,15 @@
   - Cycle 3 (`run-20261203T221619-f926`): `30.660 s`
   - **Median:** **`19.673 s`** vs M7 baseline median `16.1 s` — **no gain** (server-side Large 4 inference variance dominates the ~200 ms TLS/client init). Warm-up kept as harmless non-blocking hygiene.
 
+## Item 2 — Scene lines & front camera pitch (`drone_bridge/mav.py`, `m4_out/settings-mode-a-camera.json`) (2026-12-03)
+
+- Updated `AirSimTruth.set_corridor()` to draw the 150 m green corridor at ground level + 0.3 m (`ground_z - 0.3` in NED) instead of flight altitude.
+- Halved persistent true/reported trace thickness (`TRACE_THICKNESS = 10`, down from `20`) while keeping traces at flight altitude.
+- Updated front camera `"0"` in `m4_out/settings-mode-a-camera.json` to `Pitch: -35.0` (still `640×360`).
+- Bridge pytest: **20 passed in 3.47 s** (19 existing + 1 new ground-corridor & trace-thickness test).
+- Verified 3 live onboard frames (`m8_out/onboard-check-{1,2,3}.png`, `640×360`): saturated red/green/cyan coverage `0.0%` on all 3 frames (threshold `≤ 10%`).
+
+
 
 
 

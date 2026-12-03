@@ -294,11 +294,15 @@ class AirSimTruth:
                 ew_radius_m=self.ew_radius_m,
             )
 
+    TRACE_THICKNESS = 10
+
     def set_corridor(self, hover_ned, heading_deg, length_m=150.0):
         rad = math.radians(float(heading_deg))
-        a = [float(hover_ned[0]), float(hover_ned[1]), float(hover_ned[2])]
-        b = [a[0] + length_m * math.cos(rad), a[1] + length_m * math.sin(rad), a[2]]
         with self.lock:
+            gz = self.ground_z if self.ground_z is not None else float(hover_ned[2]) + 20.0
+            z = float(gz) - 0.3  # ground level + 0.3 m (NED: -Z is up)
+            a = [float(hover_ned[0]), float(hover_ned[1]), z]
+            b = [a[0] + length_m * math.cos(rad), a[1] + length_m * math.sin(rad), z]
             self.corridor_a, self.corridor_b = a, b
             self._scene_ops.append(('corridor', a, b))
         self.wake_event.set()
@@ -371,9 +375,9 @@ class AirSimTruth:
                     self._plot_corridor(client, airsim, corridor[0], corridor[1])
                 for t0, t1, r0, r1 in traces:
                     client.simPlotLineStrip([airsim.Vector3r(*t0), airsim.Vector3r(*t1)],
-                                            [1, 0, 0, 1], 20, is_persistent=True)
+                                            [1, 0, 0, 1], self.TRACE_THICKNESS, is_persistent=True)
                     client.simPlotLineStrip([airsim.Vector3r(*r0), airsim.Vector3r(*r1)],
-                                            [0, 0.5, 1, 1], 20, is_persistent=True)
+                                            [0, 0.5, 1, 1], self.TRACE_THICKNESS, is_persistent=True)
             elif kind == 'cosmetics_on':
                 _, tod_on, fog, dust = op
                 if tod_on:
@@ -427,9 +431,9 @@ class AirSimTruth:
                 if s['armed'] and reported:
                     if previous:
                         client.simPlotLineStrip([airsim.Vector3r(*previous[0]),airsim.Vector3r(*true)],
-                                               [1,0,0,1],20,is_persistent=True)
+                                               [1,0,0,1],self.TRACE_THICKNESS,is_persistent=True)
                         client.simPlotLineStrip([airsim.Vector3r(*previous[1]),airsim.Vector3r(*reported)],
-                                               [0,0.5,1,1],20,is_persistent=True)
+                                               [0,0.5,1,1],self.TRACE_THICKNESS,is_persistent=True)
                         with self.lock:
                             self._traces.append((previous[0], true, previous[1], reported))
                     previous = (true,reported)

@@ -243,3 +243,14 @@ def test_prepare_yaw_markers_disturbance_and_reset_no_extra_param_writes(tmp_pat
         assert ("cosmetics_off",) in truth.calls
         # Only SIM_GPS1_GLTCH_X was ever written
         assert all(name == GLITCH for name, _ in link.param_writes)
+
+
+def test_corridor_drawn_at_ground_plus_30cm_and_trace_thickness_halved():
+    from drone_bridge.mav import AirSimTruth
+    t = AirSimTruth(SceneFakeLink())
+    t.ground_z = 2.5
+    t.set_corridor([0.0, 0.0, -17.5], 0.0)
+    pts = t.scene_points()
+    assert pts["corridor_a"][2] == pytest.approx(2.2)
+    assert pts["corridor_b"][2] == pytest.approx(2.2)
+    assert AirSimTruth.TRACE_THICKNESS == 10
