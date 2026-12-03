@@ -174,4 +174,11 @@
 - Renamed the start-offset checkbox to `"Start from data start (full forecast context)"` and ensured checking it sends `start = data_start` (including for scenarios with `drift_start`).
 - Added `frontend/e2e/context-bar.spec.ts` (**2 passed, 0 failed**).
 
+## Item 4 — Pill collision avoidance (`frontend/lib/projection.ts`, `SimulatorViewport.tsx`, `camera.spec.ts`) (2026-12-03)
+
+- Added `resolvePillCollisions()` in `frontend/lib/projection.ts`: when pill bounding boxes intersect, pushes the later pill vertically by `height + 4 px` (trying up, then down, clamped inside the viewport).
+- Routed all 3D overlay pills in `SimulatorViewport.tsx` through `resolvePillCollisions()` and rendered SVG leader lines connecting displaced pills back to their anchor dots/points.
+- Added collision Playwright test in `frontend/e2e/camera.spec.ts` (two dots 10 px apart + EW zone + corridor stacked on the same pixel → zero pairwise box intersections, leader line present): **6 passed, 0 failed** (`9.5 s`).
+
+
 

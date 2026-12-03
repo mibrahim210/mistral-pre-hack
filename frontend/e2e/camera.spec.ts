@@ -246,3 +246,76 @@ test("flag off preserves old Track-only behaviour with zero camera requests", as
   await page.waitForTimeout(800);
   expect(camCalls).toBe(0);
 });
+
+test("colliding pills (two dots 10 px apart + EW pill on top) never intersect and keep leader line", async ({
+  page,
+}) => {
+  await mockBridgeBase(page);
+  // Camera at [0, 0, -20], fov=90 => fx=480. At x=10 m: 10 px right = 10/48 m = 0.2083 m.
+  // EW center at [10, 0, -5] => 15 m above ground is [10, 0, -20] -> projects right on top of (480, 270)!
+  // Corridor b also at [10, 0, -20] -> stacks all pills at the same pixel!
+  const crowdedMeta = {
+    ...BASE_META,
+    points: {
+      true: [10, 0, -20] as [number, number, number],
+      reported: [10, 10 / 48, -20] as [number, number, number], // 10 px right of true
+      ew_center: [10, 0, -5] as [number, number, number],       // ewAbove = [10, 0, -20] -> (480, 270)
+      ew_radius_m: 25,
+      corridor_a: [10, 0, -20] as [number, number, number],
+      corridor_b: [10, 0, -20] as [number, number, number],     // (480, 270)
+    },
+    separation_m: 0.2,
+    disturbance_active: true,
+  };
+  await page.route(`${API}/drone/camera/chase/frame`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      headers: {
+        "X-Frame-Meta": JSON.stringify(crowdedMeta),
+        "Access-Control-Expose-Headers": "X-Frame-Meta",
+      },
+      body: PNG_BYTES,
+    })
+  );
+  await page.route(`${API}/drone/camera/front`, (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: PNG_BYTES })
+  );
+
+  await page.goto("/");
+  await expect(page.getByTestId("pill-ew-zone")).toBeVisible();
+  await expect(page.getByTestId("pill-true-eq-gps")).toBeVisible();
+  await expect(page.getByTestId("pill-corridor")).toBeVisible();
+
+  // Wait for CSS transform transition to settle
+  await page.waitForTimeout(400);
+
+  const pills = page.locator('[data-testid^="pill-"]');
+  const count = await pills.count();
+  expect(count).toBeGreaterThanOrEqual(3);
+
+  const boxes: Array<{ id: string; x: number; y: number; width: number; height: number }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const el = pills.nth(i);
+    const id = (await el.getAttribute("data-testid")) ?? String(i);
+    const box = await el.boundingBox();
+    expect(box).not.toBeNull();
+    boxes.push({ id, ...box! });
+  }
+
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const overlaps =
+        a.x < b.x + b.width &&
+        a.x + a.width > b.x &&
+        a.y < b.y + b.height &&
+        a.y + a.height > b.y;
+      expect(overlaps, `${a.id} intersects ${b.id}`).toBe(false);
+    }
+  }
+
+  // Shifted pill keeps its leader line to the dot
+  await expect(page.getByTestId("leader-true-eq-gps")).toHaveCount(1);
+});

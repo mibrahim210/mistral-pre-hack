@@ -76,3 +76,87 @@ export function projectNedToPixel(
 
   return { u, v, depth_m: vx };
 }
+
+export interface PillPlacementInput {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height?: number;
+  anchorX?: number;
+  anchorY?: number;
+}
+
+export interface PlacedPill extends PillPlacementInput {
+  height: number;
+  shifted: boolean;
+}
+
+function boxesIntersect(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  pad = 2
+): boolean {
+  return (
+    Math.abs(ax - bx) < (aw + bw) / 2 + pad &&
+    Math.abs(ay - by) < (ah + bh) / 2 + pad
+  );
+}
+
+/**
+ * Push colliding overlay pills vertically by (height + 4) px (try up, then down)
+ * so no two pill bounding boxes intersect. Preserves horizontal x and anchor coords.
+ */
+export function resolvePillCollisions<T extends PillPlacementInput>(
+  pills: T[],
+  viewHeight: number,
+  gapPx = 4
+): Array<T & { height: number; shifted: boolean }> {
+  const placed: Array<T & { height: number; shifted: boolean }> = [];
+  for (const pill of pills) {
+    const h = pill.height ?? 22;
+    const minY = h / 2 + 4;
+    const maxY = viewHeight - h / 2 - 4;
+    const clampY = (val: number) => Math.max(minY, Math.min(maxY, val));
+    const baseY = clampY(pill.y);
+    const step = h + gapPx;
+
+    const collides = (cy: number) =>
+      placed.some((p) =>
+        boxesIntersect(pill.x, cy, pill.width, h, p.x, p.y, p.width, p.height)
+      );
+
+    let finalY = baseY;
+    if (collides(finalY)) {
+      let found: number | null = null;
+      for (let k = 1; k <= 12; k += 1) {
+        const up = baseY - k * step;
+        if (up >= minY && !collides(up)) {
+          found = up;
+          break;
+        }
+        const down = baseY + k * step;
+        if (down <= maxY && !collides(down)) {
+          found = down;
+          break;
+        }
+      }
+      if (found !== null) {
+        finalY = found;
+      }
+    }
+    placed.push({
+      ...pill,
+      y: finalY,
+      height: h,
+      shifted: Math.abs(finalY - pill.y) > 0.5,
+    });
+  }
+  return placed;
+}

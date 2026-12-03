@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Radio } from "lucide-react";
 import { API_BASE } from "@/lib/api";
-import { projectNedToPixel } from "@/lib/projection";
+import { projectNedToPixel, resolvePillCollisions } from "@/lib/projection";
 import { DroneState, FrameMeta, TrailPoint } from "@/lib/types";
 
 interface SimulatorViewportProps {
@@ -318,6 +318,136 @@ export function SimulatorViewport({
     return { pTrue, pRep, pEw, pCorridor, closeTogether, meta: m };
   }, [chaseFrame]);
 
+  // Resolve 3D overlay pill positions so bounding boxes never intersect
+  const overlayPills = useMemo(() => {
+    if (!projected) return [];
+    interface Spec {
+      id: string;
+      x: number;
+      y: number;
+      width: number;
+      text: string;
+      fill: string;
+      stroke: string;
+      textColor: string;
+      testId: string;
+      anchorX?: number;
+      anchorY?: number;
+    }
+    const raw: Spec[] = [];
+    const mw = projected.meta.width;
+    const clampX = (cx: number, w: number) =>
+      Math.max(w / 2 + 4, Math.min(mw - w / 2 - 4, cx));
+
+    if (layers.corridor && projected.pCorridor) {
+      raw.push({
+        id: "corridor",
+        x: clampX(projected.pCorridor.u, 64),
+        y: Math.max(18, projected.pCorridor.v - 16),
+        width: 64,
+        text: "corridor",
+        fill: "#FFFFFF",
+        stroke: "#067647",
+        textColor: "#067647",
+        testId: "pill-corridor",
+        anchorX: projected.pCorridor.u,
+        anchorY: projected.pCorridor.v,
+      });
+    }
+    if (layers.ew && projected.pEw) {
+      raw.push({
+        id: "ew",
+        x: clampX(projected.pEw.u, 78),
+        y: projected.pEw.v,
+        width: 78,
+        text: "EW zone",
+        fill: "#FEE4E2",
+        stroke: "#B42318",
+        textColor: "#B42318",
+        testId: "pill-ew-zone",
+        anchorX: projected.pEw.u,
+        anchorY: projected.pEw.v,
+      });
+    }
+    if (
+      layers.truePath &&
+      layers.reported &&
+      projected.pTrue &&
+      projected.pRep &&
+      !projected.closeTogether &&
+      typeof projected.meta.separation_m === "number"
+    ) {
+      const mx = (projected.pTrue.u + projected.pRep.u) / 2;
+      const my = (projected.pTrue.v + projected.pRep.v) / 2;
+      raw.push({
+        id: "gps-error",
+        x: clampX(mx, 106),
+        y: my - 14,
+        width: 106,
+        text: `GPS error ${projected.meta.separation_m.toFixed(1)} m`,
+        fill: "#FFFFFF",
+        stroke: "#14213D",
+        textColor: "#14213D",
+        testId: "pill-gps-error",
+        anchorX: mx,
+        anchorY: my,
+      });
+    }
+    if (
+      layers.truePath &&
+      layers.reported &&
+      projected.pTrue &&
+      projected.pRep &&
+      projected.closeTogether
+    ) {
+      raw.push({
+        id: "true-eq-gps",
+        x: clampX(projected.pTrue.u, 84),
+        y: Math.max(18, projected.pTrue.v - 26),
+        width: 84,
+        text: "true = GPS",
+        fill: "#FFFFFF",
+        stroke: "#14213D",
+        textColor: "#14213D",
+        testId: "pill-true-eq-gps",
+        anchorX: projected.pTrue.u,
+        anchorY: projected.pTrue.v,
+      });
+    } else {
+      if (layers.truePath && projected.pTrue) {
+        raw.push({
+          id: "true-path",
+          x: clampX(projected.pTrue.u - 48, 72),
+          y: Math.max(18, projected.pTrue.v - 24),
+          width: 72,
+          text: "true path",
+          fill: "#FFFFFF",
+          stroke: "#B42318",
+          textColor: "#B42318",
+          testId: "pill-true-path",
+          anchorX: projected.pTrue.u,
+          anchorY: projected.pTrue.v,
+        });
+      }
+      if (layers.reported && projected.pRep) {
+        raw.push({
+          id: "gps-reported",
+          x: clampX(projected.pRep.u + 78, 136),
+          y: projected.pRep.v,
+          width: 136,
+          text: "GPS-reported position",
+          fill: "#FFFFFF",
+          stroke: "#2457C5",
+          textColor: "#2457C5",
+          testId: "pill-gps-reported",
+          anchorX: projected.pRep.u,
+          anchorY: projected.pRep.v,
+        });
+      }
+    }
+    return resolvePillCollisions(raw, projected.meta.height, 4);
+  }, [projected, layers]);
+
   // Top-down Track view math
   const hasPosition = !isFake && !hasError && trail.length > 0;
   const W = 960;
@@ -548,35 +678,7 @@ export function SimulatorViewport({
                 data-testid="camera-overlay-svg"
                 aria-label="Projected tactical overlay pinned to live AirSim camera coordinates"
               >
-                {/* Corridor label */}
-                {layers.corridor && projected.pCorridor && (
-                  <Pill
-                    x={projected.pCorridor.u}
-                    y={Math.max(18, projected.pCorridor.v - 16)}
-                    text="corridor"
-                    width={64}
-                    fill="#FFFFFF"
-                    stroke="#067647"
-                    textColor="#067647"
-                    testId="pill-corridor"
-                  />
-                )}
-
-                {/* EW zone pill (15 m above ground) */}
-                {layers.ew && projected.pEw && (
-                  <Pill
-                    x={projected.pEw.u}
-                    y={projected.pEw.v}
-                    text="EW zone"
-                    width={78}
-                    fill="#FEE4E2"
-                    stroke="#B42318"
-                    textColor="#B42318"
-                    testId="pill-ew-zone"
-                  />
-                )}
-
-                {/* Dashed connector + GPS error label when separated >= 12 px */}
+                {/* Dashed connector when separated >= 12 px */}
                 {layers.truePath &&
                   layers.reported &&
                   projected.pTrue &&
@@ -592,20 +694,27 @@ export function SimulatorViewport({
                         strokeWidth={2}
                         strokeDasharray="4 3"
                       />
-                      {typeof projected.meta.separation_m === "number" && (
-                        <Pill
-                          x={(projected.pTrue.u + projected.pRep.u) / 2}
-                          y={(projected.pTrue.v + projected.pRep.v) / 2 - 14}
-                          text={`GPS error ${projected.meta.separation_m.toFixed(1)} m`}
-                          width={106}
-                          fill="#FFFFFF"
-                          stroke="#14213D"
-                          textColor="#14213D"
-                          testId="pill-gps-error"
-                        />
-                      )}
                     </g>
                   )}
+
+                {/* Leader lines from anchor dots/points to shifted or offset pills */}
+                {overlayPills.map((pill) =>
+                  pill.anchorX !== undefined &&
+                  pill.anchorY !== undefined &&
+                  Math.hypot(pill.x - pill.anchorX, pill.y - pill.anchorY) > 14 ? (
+                    <line
+                      key={`leader-${pill.id}`}
+                      data-testid={`leader-${pill.id}`}
+                      x1={pill.anchorX}
+                      y1={pill.anchorY}
+                      x2={pill.x}
+                      y2={pill.y}
+                      stroke={pill.stroke}
+                      strokeWidth={1.25}
+                      strokeOpacity={0.75}
+                    />
+                  ) : null
+                )}
 
                 {/* Red dot: true position */}
                 {layers.truePath && projected.pTrue && (
@@ -663,50 +772,20 @@ export function SimulatorViewport({
                   </g>
                 )}
 
-                {/* Pills: combined "true = GPS" if < 12 px apart, else separate */}
-                {layers.truePath &&
-                layers.reported &&
-                projected.pTrue &&
-                projected.pRep &&
-                projected.closeTogether ? (
+                {/* Collision-resolved overlay pills */}
+                {overlayPills.map((pill) => (
                   <Pill
-                    x={projected.pTrue.u}
-                    y={Math.max(18, projected.pTrue.v - 26)}
-                    text="true = GPS"
-                    width={84}
-                    fill="#FFFFFF"
-                    stroke="#14213D"
-                    textColor="#14213D"
-                    testId="pill-true-eq-gps"
+                    key={pill.id}
+                    x={pill.x}
+                    y={pill.y}
+                    text={pill.text}
+                    width={pill.width}
+                    fill={pill.fill}
+                    stroke={pill.stroke}
+                    textColor={pill.textColor}
+                    testId={pill.testId}
                   />
-                ) : (
-                  <>
-                    {layers.truePath && projected.pTrue && (
-                      <Pill
-                        x={Math.max(44, projected.pTrue.u - 48)}
-                        y={Math.max(18, projected.pTrue.v - 24)}
-                        text="true path"
-                        width={72}
-                        fill="#FFFFFF"
-                        stroke="#B42318"
-                        textColor="#B42318"
-                        testId="pill-true-path"
-                      />
-                    )}
-                    {layers.reported && projected.pRep && (
-                      <Pill
-                        x={Math.min(projected.meta.width - 74, projected.pRep.u + 78)}
-                        y={projected.pRep.v}
-                        text="GPS-reported position"
-                        width={136}
-                        fill="#FFFFFF"
-                        stroke="#2457C5"
-                        textColor="#2457C5"
-                        testId="pill-gps-reported"
-                      />
-                    )}
-                  </>
-                )}
+                ))}
               </svg>
             )}
 
