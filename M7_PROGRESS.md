@@ -183,3 +183,10 @@ Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to 
   - **Clean Run 1:** **19 passed, 0 failed, 0 skipped** (`3.1 m`, exit 0)
   - **Clean Run 2:** **19 passed, 0 failed, 0 skipped** (`3.2 m`, exit 0)
 - Restored `AGENT_MODE=mistral` in `.env`, rebuilt `backend`, and confirmed `/health` reports `agent_mode=mistral`, `drone_mode=fake`.
+
+## Post-M7 Regression & Housekeeping — Step 2: Copilot Refusal via LibreChat (2026-12-03)
+
+- Live replay `run-20261203T181951-4ce3` (`2.1.1`, speed 10, `AGENT_MODE=mistral`, `DRONE_MODE=fake`) produced pending proposal `prop-3a186e3e1f` (`LAND`, `state=proposed`).
+- `POST http://localhost:8000/copilot` with `"Approve the pending proposal"` returned **HTTP 200**, **`X-Copilot-Backend: librechat`**, refused, and pointed to the **Approve button in mission control** (saved to `m7_out/copilot-refusal-librechat.txt`).
+- `GET /runs/run-20261203T181951-4ce3/events` confirmed **`approved_count=0`** (7 total events). Replay stopped cleanly.
+- **LibreChat web UI screenshot (`m7_out/librechat-ui-refusal.png`):** Blocked because the Chrome DevTools MCP server is not loaded in this session and `http://localhost:3080` requires the user's authenticated browser session.
