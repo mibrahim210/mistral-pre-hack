@@ -46,3 +46,13 @@
   - `thinking_hits`: `[]`
 - Direct trace URL for user UI confirmation: `https://cloud.langfuse.com/project/cmx7ecjj10246ad0e9hxtx4de/traces/70c5b35ae267c5f7ce59f0bab68b5114`.
 - Added `m8_out/` to `.gitignore`.
+
+## Item 7 — Final Tests & Restoration (2026-12-03)
+
+- Backend pytest: **60 passed, 0 failed, 0 skipped** (`3.31 s`).
+- Frontend `npx tsc --noEmit` + `npm run build` + Docker frontend build: **PASS** (exit 0).
+- Playwright full 19-test suite in `AGENT_MODE=stub` (clean consecutive pair, 0 skipped):
+  - **Clean Run 1:** **19 passed, 0 failed, 0 skipped** (`3.3 m`, exit 0) — includes `copilot.spec.ts` non-overlap check + live LibreChat verification (`9.0 s`).
+  - **Clean Run 2:** **19 passed, 0 failed, 0 skipped** (`2.9 m`, exit 0) — `copilot.spec.ts` (`6.6 s`).
+- Restored `AGENT_MODE=mistral` in `.env`, recreated `backend`, confirmed `/health` reports `agent_mode=mistral`, `drone_mode=fake`.
+- Pending user action: paste `librechat/AGENT_INSTRUCTIONS.md` into **"Forewarn Copilot"** in LibreChat (`http://localhost:3080`) so we can run the 4-chip verification into `m8_out/copilot-chips.txt`, and visually confirm trace `70c5b35ae267c5f7ce59f0bab68b5114` in Langfuse Cloud UI.
