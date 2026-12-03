@@ -273,6 +273,12 @@ test("health outage shows settings unavailable and disables approval", async ({ 
 
 test("absent forecast counters and missing fraction remain unknown", async ({ page, replay }) => {
   let socket: WebSocketRoute | undefined;
+  // Keep REST hydration consistent with the missing-counter WebSocket fixture.
+  // Otherwise its valid real counters can overwrite the injected unknown values.
+  const unknownCounters = { ...replay, forecasts_made: undefined, forecasts_skipped: undefined };
+  await page.route(`${API}/runs/current`, (route) => route.fulfill({ json: unknownCounters }));
+  const hydratedForecast = page.waitForResponse((response) =>
+    response.url().includes(`/runs/${replay.run_id}/forecasts?`));
   await page.routeWebSocket("**/ws", (ws) => {
     socket = ws;
     const server = ws.connectToServer();
@@ -283,7 +289,9 @@ test("absent forecast counters and missing fraction remain unknown", async ({ pa
   });
   await page.goto("/");
   await expect(page.getByTestId("ws-status")).toHaveText("Live");
-  socket!.send(JSON.stringify({ type: "run", data: { ...replay, forecasts_made: undefined, forecasts_skipped: undefined } }));
+  await (await hydratedForecast).finished();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  socket!.send(JSON.stringify({ type: "run", data: unknownCounters }));
   await expect(page.getByTestId("forecast-chart-card")).toContainText("Forecasts: \u2014 made \u00b7 \u2014 skipped");
   socket!.send(JSON.stringify({ type: "forecast", data: { run_id: replay.run_id, cutoff: replay.replay_start, skipped: true } }));
   await expect(page.getByTestId("forecast-status")).toHaveText("forecast skipped: missing fraction unavailable");
