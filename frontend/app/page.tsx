@@ -67,7 +67,7 @@ export default function MissionControlPage() {
   const jumpMinutes = contextS != null ? Math.round(((contextS + 60) / 60) * 10) / 10 : "—";
 
   const handleStart = async () => {
-    if (contextS == null) return;
+    if (contextS == null || run?.status === "running") return;
     setControlBusy(true);
     setControlError(null);
     try {
@@ -306,7 +306,7 @@ export default function MissionControlPage() {
             <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
-                disabled={controlBusy || !health}
+                disabled={controlBusy || !health || run?.status === "running"}
                 onClick={() => void handleStart()}
                 data-testid="btn-start-replay"
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
