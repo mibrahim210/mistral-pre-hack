@@ -1,10 +1,10 @@
-﻿# M7 LibreChat & Mistral Large 4 Notes
+# M7 LibreChat & Mistral Large 4 Notes
 
 ## Current status (2026-12-03)
 
-All six copilot-profile Docker services (`clickhouse`, `backend`, `frontend`, `librechat`, `mongodb`, `meilisearch`) are running and healthy. ClickHouse data volumes are preserved. `AGENT_MODE=mistral` (`mistral-large-4-0`, `reasoning_effort="low"`), `DRONE_MODE=fake`, and no replay is running.
+All six copilot-profile Docker services (`clickhouse`, `backend`, `frontend`, `librechat`, `mongodb`, `meilisearch`) are running and healthy. ClickHouse data volumes are preserved. `AGENT_MODE=mistral` (`mistral-large-4-0`, `reasoning_effort="low"`), `DRONE_MODE=fake`, `ALLOW_REGISTRATION=false`, and no replay is running.
 
-LibreChat manual browser setup is still pending: `LIBRECHAT_AGENT_ID` is set, while `LIBRECHAT_API_KEY` is empty in `.env`, so `/copilot` currently falls back cleanly to `mistral-direct` (`X-Copilot-Backend: mistral-direct`). Registration remains temporarily enabled until the user completes the browser steps below.
+LibreChat Agents API integration is **complete and verified**: `LIBRECHAT_URL`, `LIBRECHAT_API_KEY`, and `LIBRECHAT_AGENT_ID` are set in `.env`, `POST /copilot` returns HTTP 200 with `X-Copilot-Backend: librechat` and real agent text, and `frontend/e2e/copilot.spec.ts` passes against the live stack.
 
 ## Image and configuration
 
@@ -17,15 +17,11 @@ LibreChat manual browser setup is still pending: `LIBRECHAT_AGENT_ID` is set, wh
 - No tools, actions, or MCP servers configured.
 - Healthchecks for all six services; `restart: unless-stopped`; health-gated dependencies.
 
-## User browser steps remaining (LibreChat at http://localhost:3080)
+## User browser steps (completed)
 
-1. Open `http://localhost:3080` and sign in (or register if not yet registered).
-2. Open the Agent Builder for **"Forewarn Copilot"**:
-   - Change the agent's model to `mistral-large-4-0` (provider `Mistral`; temperature `0.2`; no tools, actions, file search, or code execution; paste `SYSTEM` from `backend/app/copilot.py`).
-   - Copy the agent ID of **"Forewarn Copilot"** from Advanced Settings.
-3. Create an Agents API key: **Settings → Data & Privacy → API keys → Agent API Keys → Manage → Create API Key**.
-4. Put `LIBRECHAT_API_KEY` and `LIBRECHAT_AGENT_ID` into the root `.env` (keep `LIBRECHAT_URL=http://librechat:3080`).
-5. Set `ALLOW_REGISTRATION=false` in `.env`, recreate `librechat` and `backend` (`docker compose --profile copilot up -d --force-recreate librechat backend`), and verify `POST /copilot` returns `X-Copilot-Backend: librechat`.
+1. Opened `http://localhost:3080` and created **"Forewarn Copilot"** (`mistral-large-4-0`, provider `Mistral`, temperature `0.2`, no tools/actions/file search/code execution).
+2. Created an Agents API key and placed `LIBRECHAT_API_KEY` + `LIBRECHAT_AGENT_ID` into root `.env` (`LIBRECHAT_URL=http://librechat:3080`).
+3. Set `ALLOW_REGISTRATION=false`, recreated `librechat` and `backend`, and verified `POST /copilot` returns `HTTP 200` with `X-Copilot-Backend: librechat`.
 
 ## SDK versions and rationale
 
@@ -64,10 +60,8 @@ Measured over 5 live cycles per configuration (`start=2025-09-17T07:14:20Z`; eac
 - **Playwright E2E (`cd frontend && npx playwright test`, `AGENT_MODE=mistral`):**
   - Step 1 Run 1: **0 passed, 17 failed, 0 skipped**
   - Step 1 Run 2: **0 passed, 17 failed, 0 skipped**
-  - Step 4 Final Run: **2 passed, 17 failed, 0 skipped** (`28.1 s`)
-    - `frontend/e2e/drafting.spec.ts`: **2/2 passed** (route-mocked delayed proposal drafting banner + live seconds counter + disappearance on arrival; alert cleared & agent error states).
-    - `frontend/e2e/console.spec.ts`: **0/16** — all 16 tests explicitly assert `health.agent_mode === "stub"` in the `replay` fixture (require `AGENT_MODE=stub`; not weakened).
-    - `frontend/e2e/copilot.spec.ts`: **0/1** — explicitly requires `LIBRECHAT_API_KEY` in `.env` (cannot be skipped).
+  - Step 5 LibreChat live verification (`npx playwright test e2e/copilot.spec.ts e2e/drafting.spec.ts`): **3 passed, 0 failed, 0 skipped** (`16.9 s`) — `copilot.spec.ts` **1/1 passed** (`X-Copilot-Backend: librechat`, `via LibreChat agent`), `drafting.spec.ts` **2/2 passed**.
+    - `frontend/e2e/console.spec.ts`: **0/16** under `AGENT_MODE=mistral` because all 16 tests explicitly assert `health.agent_mode === "stub"` in the `replay` fixture (not weakened).
 
 ## Evidence & screenshots (`m7_out/`, git-ignored)
 
@@ -76,7 +70,7 @@ Measured over 5 live cycles per configuration (`start=2025-09-17T07:14:20Z`; eac
 - `m7_out/proposal-drafting.png` — Proposal card while Mistral Large 4 is drafting (live seconds counter visible).
 - `m7_out/proposal-pending-large4.png` — Pending proposal card with real Mistral Large 4 rationale.
 - `m7_out/assurance-record-latency.png` — Assurance Record showing `alert → proposal: N.N s (wall clock)`.
-- `m7_out/copilot-answer.png` — Copilot drawer answer with backend label (`via Mistral (fallback)`).
+- `m7_out/copilot-answer.png` — Copilot drawer answer with backend label (`via LibreChat agent`).
 
 ## Sources
 

@@ -164,3 +164,12 @@ Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to 
   - `/health`: `ok=true`, `clickhouse=true`, `agent_mode="mistral"`, `drone_mode="fake"`, `langfuse=true`.
   - All 6 Docker services healthy (`backend`, `clickhouse`, `frontend`, `librechat`, `meilisearch`, `mongodb`).
   - Protected files (`store.py`, `executor.py`, `alerts.py`, `engine.py`, `drone.py`, `drone_bridge/`) have zero diff vs `ba3f1f9`.
+
+## STEP 1b / 5 Follow-up — LibreChat live verification (2026-12-03)
+
+- Confirmed `LIBRECHAT_URL`, `LIBRECHAT_API_KEY`, and `LIBRECHAT_AGENT_ID` are all set in `.env`.
+- Set `ALLOW_REGISTRATION=false` in `.env` and recreated `librechat` and `backend` (`docker compose --profile copilot up -d --force-recreate librechat backend`); both healthy.
+- Verified `POST http://localhost:8000/copilot` returns `HTTP 200`, `X-Copilot-Backend: librechat`, and real grounded agent text.
+- Ran `cd frontend && npx playwright test e2e/copilot.spec.ts e2e/drafting.spec.ts`: **3 passed, 0 failed, 0 skipped** (`16.9 s`).
+- Updated `m7_out/copilot-answer.png` showing `via LibreChat agent`.
+- Updated `M7_LIBRECHAT_NOTES.md` and committed.
