@@ -1,0 +1,769 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIEVAXIS Forewarn — Mission Control</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'header-bg': '#0E1622',
+        'on-header': '#E8ECF2',
+        'on-header-muted': '#A9B4C4',
+        'primary': '#2457C5',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#163C8F',
+        'focus-ring': '#8DB4FF',
+        'surface': '#F4F5F7',
+        'on-surface': '#101828',
+        'surface-card': '#FFFFFF',
+        'on-surface-card': '#101828',
+        'surface-inner': '#F7F8FA',
+        'on-surface-inner': '#101828',
+        'deep-ink': '#14213D',
+        'text-secondary': '#475467',
+        'border': '#E3E6EB',
+        'border-strong': '#D0D5DD',
+        'status-ok-bg': '#DCFAE6',
+        'on-status-ok': '#067647',
+        'status-warning-bg': '#FEF0C7',
+        'on-status-warning': '#B54708',
+        'status-critical-bg': '#FEE4E2',
+        'on-status-critical': '#B42318',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'card': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"IBM Plex Sans"', 'sans-serif'],
+        'headline': ['"IBM Plex Sans"', 'sans-serif'],
+        'title': ['"IBM Plex Sans"', 'sans-serif'],
+        'body': ['"IBM Plex Sans"', 'sans-serif'],
+        'label': ['"IBM Plex Sans"', 'sans-serif'],
+        'mono': ['"IBM Plex Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-field': ['11.5px', { lineHeight: '16px', letterSpacing: '0.06em', fontWeight: '600' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'drawer-toggle': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'drawer-toggle': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'drawer-toggle': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- 1. TOP HEADER BAR -->
+  <header class="bg-header-bg text-on-header w-full">
+    <div class="max-w-[1440px] mx-auto px-2xl pt-md flex flex-wrap items-end justify-between gap-lg">
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-md pb-md">
+        <!-- Square grid mark outlined in #8DB4FF -->
+        <div class="w-9 h-9 rounded-sm flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="2" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="2" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+            <rect x="16" y="16" width="10" height="10" rx="1.5" stroke="#8DB4FF" stroke-width="1.75"></rect>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-headline text-title-md text-on-header tracking-tight leading-tight" data-design-text-token="title-md">
+            SIEVAXIS Forewarn
+          </h1>
+          <p class="font-body text-body-sm text-on-header-muted" data-design-text-token="body-sm">
+            GNSS denial forecasting with a human gate
+          </p>
+        </div>
+      </div>
+
+      <!-- Primary Navigation Tabs -->
+      <!-- COMPONENT: tabs-horizontal -->
+      <nav aria-label="Primary console views" data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+        <div role="tablist" class="flex items-end gap-xs">
+          <button role="tab" id="tab-mission-control" aria-selected="true" tabindex="0" class="min-h-[44px] px-lg py-sm rounded-t-md bg-primary text-on-primary font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Mission Control</span>
+          </button>
+          <button role="tab" id="tab-backtest" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Backtest</span>
+          </button>
+          <button role="tab" id="tab-assurance-record" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Assurance Record</span>
+          </button>
+          <button role="tab" id="tab-system" aria-selected="false" tabindex="-1" class="min-h-[44px] px-lg py-sm rounded-t-md text-on-header-muted hover:text-on-header font-label text-label-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">System</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 2. CONTEXT BAR -->
+  <section aria-label="Simulation context and clocks" class="bg-surface-card border-b border-border w-full">
+    <div class="max-w-[1440px] mx-auto px-2xl py-md flex flex-wrap items-center justify-between gap-lg">
+      <div class="flex flex-wrap items-center gap-lg">
+        <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-surface-inner border border-border text-deep-ink font-label text-label-md" data-design-text-token="label-md">
+          <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">play_circle</span>
+          <span>REPLAY · real Jammertest 2025 RF data · simulated corridor</span>
+        </span>
+
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">RUN ID</span>
+          <span class="font-mono text-mono-md text-deep-ink tabular-nums" data-design-text-token="mono-md">RUN-JT25-0914-C2</span>
+        </div>
+
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">REPLAY SPEED</span>
+          <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink tabular-nums" data-design-text-token="mono-sm">3×</span>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2xl">
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">RECORDED TIME</span>
+          <time class="font-mono text-mono-md text-deep-ink tabular-nums" data-design-text-token="mono-md">2025-09-18 14:22:11 UTC</time>
+        </div>
+        <div class="flex items-center gap-sm">
+          <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">WALL CLOCK</span>
+          <time class="font-mono text-mono-md text-text-secondary tabular-nums" data-design-text-token="mono-md">2026-12-01 19:05:14 PST</time>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="max-w-[1440px] w-full mx-auto px-2xl py-2xl flex flex-col gap-2xl flex-1">
+
+    <!-- 3 & 4. TWO-COLUMN SPLIT (60% LEFT / 40% RIGHT) -->
+    <div class="grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-2xl items-start">
+
+      <!-- 3. LEFT COLUMN (60%) -->
+      <div class="flex flex-col gap-2xl">
+
+        <!-- 3a. Large 3D Simulator View (16:9) -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-md">
+          <header class="flex items-center justify-between gap-md">
+            <div>
+              <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">3D SIMULATOR VIEWPORT · RESUPPLY CORRIDOR N-3</p>
+              <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">Airspace &amp; EW interference state</h2>
+            </div>
+            <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">ALT 120 m AGL · HDG 064°</span>
+          </header>
+
+          <!-- 16:9 Viewport Container -->
+          <div class="relative w-full aspect-video rounded-md overflow-hidden border border-border bg-header-bg">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDOiTMKa0C5_Bx0Bz6GAvOOlmY8PWfUuEIZItKi44XoqNwGP5-mlTz66DzCyXOy6nr8fjF5GPigcMAjZSbinzyRuMChbkRDFJL04BdJ-uWfuZIFkU22g3uwzpmjwl5K5Qe6LXWmbhyKuhEupMYB-hEcjB-6YXKFbEmCR-pLDxhLvamBJJK8lJfrbTM0J52J1UYQ5PC702TTk45o51H5dVii077c5j59-FMfxcSTubmaetu1ezoRRMP6Wg" alt="3D simulator terrain showing abandoned industrial complex under light fog" class="w-full h-full object-cover">
+
+            <!-- Tactical SVG Overlay: Corridor, EW Zone, True Path, GPS-Reported Position -->
+            <svg viewBox="0 0 960 540" class="absolute inset-0 w-full h-full pointer-events-none" aria-label="Tactical overlay showing green corridor line, red EW zone ring, red true path, and blue GPS-reported position">
+              <!-- Green Corridor Line -->
+              <line x1="90" y1="455" x2="870" y2="115" stroke="#067647" stroke-width="5" stroke-dasharray="10 6" opacity="0.95"></line>
+              <line x1="90" y1="455" x2="870" y2="115" stroke="#DCFAE6" stroke-width="1.5" opacity="0.9"></line>
+
+              <!-- Red EW Zone Ring -->
+              <circle cx="535" cy="260" r="128" fill="#FEE4E2" fill-opacity="0.16" stroke="#B42318" stroke-width="2.5" stroke-dasharray="8 5"></circle>
+              <g transform="translate(535, 118)">
+                <rect x="-42" y="-12" width="84" height="24" rx="4" fill="#FEE4E2" stroke="#B42318" stroke-width="1"></rect>
+                <text x="0" y="4" text-anchor="middle" fill="#B42318" font-family="IBM Plex Sans, sans-serif" font-size="12" font-weight="600">EW zone</text>
+              </g>
+
+              <!-- Red True Path Trail -->
+              <path d="M 180 416 Q 340 345 450 296 T 518 242" fill="none" stroke="#B42318" stroke-width="3.5" stroke-linecap="round"></path>
+              <circle cx="518" cy="242" r="7" fill="#B42318" stroke="#FFFFFF" stroke-width="2"></circle>
+              <g transform="translate(458, 212)">
+                <rect x="-36" y="-11" width="72" height="22" rx="4" fill="#FFFFFF" stroke="#B42318" stroke-width="1"></rect>
+                <text x="0" y="4" text-anchor="middle" fill="#B42318" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">true path</text>
+              </g>
+
+              <!-- Blue GPS-Reported Position Marker -->
+              <line x1="518" y1="242" x2="562" y2="274" stroke="#14213D" stroke-width="1.5" stroke-dasharray="3 3"></line>
+              <circle cx="562" cy="274" r="8" fill="#2457C5" stroke="#FFFFFF" stroke-width="2"></circle>
+              <g transform="translate(642, 274)">
+                <rect x="-68" y="-11" width="136" height="22" rx="4" fill="#FFFFFF" stroke="#2457C5" stroke-width="1"></rect>
+                <text x="0" y="4" text-anchor="middle" fill="#2457C5" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">GPS-reported position</text>
+              </g>
+            </svg>
+
+            <!-- Top-left Warning Status Chip -->
+            <!-- COMPONENT: badge-warning -->
+            <div class="absolute top-lg left-lg">
+              <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-status-warning-bg text-on-status-warning border border-on-status-warning font-label text-label-md">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">warning</span>
+                <span data-design-text-token="label-md">Forecast: nav unreliable soon</span>
+              </span>
+            </div>
+
+            <!-- Picture-in-Picture Onboard Camera (Bottom-Right) -->
+            <div class="absolute bottom-lg right-lg w-48 sm:w-56 rounded-md overflow-hidden border border-border-strong bg-header-bg">
+              <div class="flex items-center justify-between px-sm py-xs bg-header-bg text-on-header">
+                <span class="font-mono text-mono-sm text-on-header" data-design-text-token="mono-sm">ONBOARD CAM</span>
+                <span class="font-mono text-mono-sm text-on-header-muted" data-design-text-token="mono-sm">EO-01</span>
+              </div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCD324J4ORa-C9QURlh-Kt70tUifzfdAULeB5hrXfY0_m3Vs0-DutZNRgXAMCzHNJCP4ooFqRekdJQR_gKeXsZgIP6nnaFCaL0vZW7zsE8dGr6KXEPxCl4-yOAnEiD9S3Eoirilx6EzfIJ1JcDF_3MsTCNWvCjoCzQK0lbHW8N6Hu0hAbLhJQ4cl6Q65d83LqRwZ65g4LAM62DVvSBMpEkQzWiw1QDm7U0P01QxwelkhP-bDMkRf0nM6rM" alt="Onboard optical camera feed showing industrial rooftops below drone" class="w-full aspect-video object-cover block">
+            </div>
+          </div>
+        </article>
+
+        <!-- 3b. Compact 2D Tactical Map Card -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-lg">
+          <header class="flex flex-wrap items-center justify-between gap-md">
+            <div>
+              <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">2D TACTICAL MAP</p>
+              <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">Depot → Corridor → Forward aid post</h2>
+            </div>
+            <div class="flex items-center gap-md">
+              <span class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-status-warning-bg text-on-status-warning font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">straighten</span>
+                <span>off-corridor: 18 m</span>
+              </span>
+            </div>
+          </header>
+
+          <!-- 2D Tactical Corridor Schematic -->
+          <div class="bg-surface-inner border border-border rounded-md p-lg">
+            <svg viewBox="0 0 760 140" class="w-full h-auto" aria-label="2D tactical map from Depot through Corridor to Forward aid post showing 18 meter offset between true and GPS-reported position">
+              <!-- Grid reference lines -->
+              <line x1="40" y1="70" x2="720" y2="70" stroke="#D0D5DD" stroke-width="1" stroke-dasharray="4 4"></line>
+
+              <!-- Safe Corridor Band -->
+              <rect x="70" y="54" width="620" height="32" rx="16" fill="#DCFAE6" fill-opacity="0.65" stroke="#067647" stroke-width="1"></rect>
+
+              <!-- Nominal Corridor Centerline -->
+              <line x1="70" y1="70" x2="690" y2="70" stroke="#067647" stroke-width="2" stroke-dasharray="6 4"></line>
+
+              <!-- EW Interference Zone -->
+              <circle cx="430" cy="70" r="56" fill="#FEE4E2" fill-opacity="0.4" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 3"></circle>
+              <text x="430" y="135" text-anchor="middle" fill="#B42318" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">EW ZONE (ACTIVE)</text>
+
+              <!-- Depot Node -->
+              <rect x="58" y="58" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#14213D" stroke-width="2"></rect>
+              <text x="70" y="46" text-anchor="middle" fill="#14213D" font-family="IBM Plex Sans, sans-serif" font-size="12" font-weight="600">Depot</text>
+
+              <!-- Corridor Midpoint Label -->
+              <text x="235" y="44" text-anchor="middle" fill="#067647" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">Resupply corridor (50 m width)</text>
+
+              <!-- Forward Aid Post Node -->
+              <rect x="678" y="58" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#14213D" stroke-width="2"></rect>
+              <text x="690" y="46" text-anchor="middle" fill="#14213D" font-family="IBM Plex Sans, sans-serif" font-size="12" font-weight="600">Forward aid post</text>
+
+              <!-- True Position Dot (Red) -->
+              <circle cx="412" cy="52" r="6" fill="#B42318" stroke="#FFFFFF" stroke-width="1.5"></circle>
+              <text x="398" y="37" text-anchor="end" fill="#B42318" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">True pos</text>
+
+              <!-- GPS-Reported Position Dot (Blue) -->
+              <circle cx="448" cy="84" r="6" fill="#2457C5" stroke="#FFFFFF" stroke-width="1.5"></circle>
+              <text x="462" y="92" text-anchor="start" fill="#2457C5" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="600">Reported pos</text>
+
+              <!-- Offset Connector -->
+              <line x1="412" y1="52" x2="448" y2="84" stroke="#14213D" stroke-width="1.25" stroke-dasharray="2 2"></line>
+            </svg>
+
+            <div class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-border mt-sm">
+              <div class="flex flex-wrap items-center gap-lg">
+                <span class="inline-flex items-center gap-xs font-body text-body-sm text-text-secondary" data-design-text-token="body-sm">
+                  <span class="w-2.5 h-2.5 rounded-full bg-on-status-critical inline-block" aria-hidden="true"></span>
+                  <span>True position (INS/baro)</span>
+                </span>
+                <span class="inline-flex items-center gap-xs font-body text-body-sm text-text-secondary" data-design-text-token="body-sm">
+                  <span class="w-2.5 h-2.5 rounded-full bg-primary inline-block" aria-hidden="true"></span>
+                  <span>GPS-reported position</span>
+                </span>
+              </div>
+              <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">Progress: 61% · 1.84 km remaining</span>
+            </div>
+          </div>
+        </article>
+
+      </div>
+
+      <!-- 4. RIGHT COLUMN (40%) -->
+      <div class="flex flex-col gap-2xl">
+
+        <!-- 4a. KPI Row (4 small tiles) -->
+        <section aria-label="Key telemetry indicators" class="grid grid-cols-2 min-[1360px]:grid-cols-4 gap-md">
+          <div class="bg-surface-card border border-border rounded-card p-lg flex flex-col justify-between gap-xs">
+            <span class="font-label text-label-field uppercase text-text-secondary whitespace-nowrap" data-design-text-token="label-field">C/N0 NOW (dB-Hz)</span>
+            <span class="font-mono text-mono-lg text-on-status-warning tabular-nums whitespace-nowrap" data-design-text-token="mono-lg">31.4</span>
+          </div>
+          <div class="bg-surface-card border border-border rounded-card p-lg flex flex-col justify-between gap-xs">
+            <span class="font-label text-label-field uppercase text-text-secondary whitespace-nowrap" data-design-text-token="label-field">SATELLITES TRACKED</span>
+            <span class="font-mono text-mono-lg text-deep-ink tabular-nums whitespace-nowrap" data-design-text-token="mono-lg">5 / 14</span>
+          </div>
+          <div class="bg-surface-card border border-border rounded-card p-lg flex flex-col justify-between gap-xs">
+            <span class="font-label text-label-field uppercase text-text-secondary whitespace-nowrap" data-design-text-token="label-field">OFF-CORRIDOR (M)</span>
+            <span class="font-mono text-mono-lg text-on-status-warning tabular-nums whitespace-nowrap" data-design-text-token="mono-lg">18</span>
+          </div>
+          <div class="bg-surface-card border border-border rounded-card p-lg flex flex-col justify-between gap-xs">
+            <span class="font-label text-label-field uppercase text-text-secondary whitespace-nowrap" data-design-text-token="label-field">SINCE WARNING (S)</span>
+            <span class="font-mono text-mono-lg text-deep-ink tabular-nums whitespace-nowrap" data-design-text-token="mono-lg">14.2</span>
+          </div>
+        </section>
+
+        <!-- 4b. Signal Forecast Chart Card -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-md">
+          <header class="flex items-center justify-between gap-md">
+            <div>
+              <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">GNSS TELEMETRY</p>
+              <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">Signal forecast</h2>
+            </div>
+            <span class="font-mono text-mono-sm text-text-secondary" data-design-text-token="mono-sm">q10 crosses floor at +18s</span>
+          </header>
+
+          <div class="bg-surface-inner border border-border rounded-md p-md">
+            <svg viewBox="0 0 480 180" class="w-full h-auto" aria-label="Signal forecast chart showing historical C/N0 line, q10 to q90 forecast fan after now line, safe floor at 28 dB-Hz, and amber crossing marker">
+              <!-- Y-axis grid & labels -->
+              <line x1="42" y1="24" x2="462" y2="24" stroke="#E3E6EB" stroke-width="1"></line>
+              <text x="34" y="28" text-anchor="end" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">45</text>
+
+              <line x1="42" y1="68" x2="462" y2="68" stroke="#E3E6EB" stroke-width="1"></line>
+              <text x="34" y="72" text-anchor="end" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">35</text>
+
+              <!-- Safe floor dashed line (28 dB-Hz) -->
+              <line x1="42" y1="112" x2="462" y2="112" stroke="#B42318" stroke-width="1.5" stroke-dasharray="5 4"></line>
+              <text x="34" y="116" text-anchor="end" fill="#B42318" font-family="IBM Plex Mono, monospace" font-size="10" font-weight="600">28</text>
+              <text x="458" y="106" text-anchor="end" fill="#B42318" font-family="IBM Plex Sans, sans-serif" font-size="10.5" font-weight="600">safe floor (28 dB-Hz)</text>
+
+              <line x1="42" y1="150" x2="462" y2="150" stroke="#E3E6EB" stroke-width="1"></line>
+              <text x="34" y="154" text-anchor="end" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">20</text>
+
+              <!-- q10-q90 Shaded Forecast Fan (right of NOW line x=250) -->
+              <polygon points="250,88 320,96 390,108 462,124 462,154 390,144 320,126 250,88" fill="#2457C5" fill-opacity="0.14"></polygon>
+
+              <!-- Forecast median line -->
+              <polyline points="250,88 320,108 390,126 462,140" fill="none" stroke="#2457C5" stroke-width="2" stroke-dasharray="4 3"></polyline>
+
+              <!-- q10 lower bound line -->
+              <polyline points="250,88 296,112 320,126 390,144 462,154" fill="none" stroke="#B54708" stroke-width="1.5"></polyline>
+
+              <!-- Historical observed C/N0 line (left of NOW) -->
+              <polyline points="42,38 84,40 126,44 168,52 210,68 250,88" fill="none" stroke="#14213D" stroke-width="2.5" stroke-linejoin="round"></polyline>
+
+              <!-- Vertical "now" line -->
+              <line x1="250" y1="18" x2="250" y2="154" stroke="#475467" stroke-width="1.25" stroke-dasharray="3 3"></line>
+              <rect x="234" y="6" width="32" height="16" rx="3" fill="#14213D"></rect>
+              <text x="250" y="17" text-anchor="middle" fill="#FFFFFF" font-family="IBM Plex Mono, monospace" font-size="10" font-weight="500">now</text>
+
+              <!-- Amber marker where q10 crosses safe floor (x=296, y=112) -->
+              <circle cx="296" cy="112" r="5.5" fill="#FEF0C7" stroke="#B54708" stroke-width="2"></circle>
+
+              <!-- X-axis labels -->
+              <text x="42" y="170" text-anchor="start" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">-60s</text>
+              <text x="146" y="170" text-anchor="middle" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">-30s</text>
+              <text x="250" y="170" text-anchor="middle" fill="#14213D" font-family="IBM Plex Mono, monospace" font-size="10" font-weight="600">0s</text>
+              <text x="356" y="170" text-anchor="middle" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">+30s</text>
+              <text x="462" y="170" text-anchor="end" fill="#475467" font-family="IBM Plex Mono, monospace" font-size="10">+60s</text>
+            </svg>
+          </div>
+        </article>
+
+        <!-- 4c. Agent Proposal Card (Most Prominent Element) -->
+        <!-- COMPONENT: card-action -->
+        <article id="agent-proposal-card" data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card border-2 border-primary rounded-card p-2xl flex flex-col gap-lg">
+          <header class="flex flex-wrap items-center justify-between gap-sm">
+            <div>
+              <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">HUMAN-GATED ACTION</p>
+              <h2 class="font-headline text-headline-md text-deep-ink" data-design-text-token="headline-md">Agent proposal</h2>
+            </div>
+            <div class="flex items-center gap-sm">
+              <span id="proposal-status-badge" data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-xs px-md py-xs rounded-full bg-status-warning-bg text-on-status-warning font-label text-label-md">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">schedule</span>
+                <span data-design-text-token="label-md">Pending approval</span>
+              </span>
+              <span id="proposal-ttl" class="font-mono text-mono-sm px-sm py-xs rounded-sm bg-surface-inner border border-border text-deep-ink tabular-nums" data-design-text-token="mono-sm">
+                TTL 00:24
+              </span>
+            </div>
+          </header>
+
+          <!-- Detection & Proposed Action -->
+          <div class="bg-surface-inner border border-border rounded-md p-lg flex flex-col gap-sm">
+            <div class="flex flex-wrap items-center justify-between gap-sm">
+              <span class="inline-flex items-center gap-xs font-title text-title-sm text-on-status-critical" data-design-text-token="title-sm">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">sensors_off</span>
+                <span>Interference detected</span>
+              </span>
+              <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">
+                Suggested type: spoofing (confidence 0.62)
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-baseline gap-md pt-xs">
+              <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">PROPOSED ACTION</span>
+              <span class="inline-flex items-center px-md py-xs rounded-sm bg-primary text-on-primary font-mono text-mono-md" data-design-text-token="mono-md">
+                ALT_HOLD
+              </span>
+            </div>
+
+            <p class="font-body text-body-sm text-on-surface-inner text-pretty" data-design-text-token="body-sm">
+              Hold current barometric altitude (120 m AGL) and suspend GNSS waypoint tracking while spoofing residuals exceed corridor tolerance.
+            </p>
+          </div>
+
+          <!-- Evidence List -->
+          <div class="flex flex-col gap-sm">
+            <div class="flex items-center justify-between gap-sm">
+              <span class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">SUPPORTING EVIDENCE</span>
+              <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">Evidence cutoff: 14:22:08.400 UTC</span>
+            </div>
+            <ul class="bg-surface-inner border border-border rounded-md divide-y divide-border">
+              <li class="px-md py-sm flex items-center justify-between gap-md">
+                <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">C/N0 drop -9.8 dB-Hz over 12s; q10 breaches 28 dB-Hz floor</span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums shrink-0" data-design-text-token="mono-sm">14:22:06.120</span>
+              </li>
+              <li class="px-md py-sm flex items-center justify-between gap-md">
+                <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">GNSS-INS innovation residual 18.0 m (threshold 8.0 m)</span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums shrink-0" data-design-text-token="mono-sm">14:22:07.850</span>
+              </li>
+              <li class="px-md py-sm flex items-center justify-between gap-md">
+                <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Clock bias jump +412 ns inconsistent with thermal drift</span>
+                <span class="font-mono text-mono-sm text-text-secondary tabular-nums shrink-0" data-design-text-token="mono-sm">14:22:08.400</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Langfuse Trace Link -->
+          <div class="flex items-center justify-between">
+            <a href="#langfuse-trace" class="inline-flex items-center gap-xs min-h-[44px] text-primary hover:text-primary-hover font-label text-label-lg underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-sm px-xs">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>
+              <span data-design-text-token="label-lg">View trace in Langfuse</span>
+            </a>
+          </div>
+
+          <!-- Operator Gate Buttons -->
+          <footer class="flex flex-wrap items-center gap-sm pt-md border-t border-border">
+            <!-- COMPONENT: button-primary -->
+            <button id="btn-approve" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-lg">Approve ALT_HOLD</span>
+            </button>
+
+            <!-- COMPONENT: button-secondary -->
+            <button id="btn-override" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-deep-ink text-on-primary font-label text-label-lg hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">flight_land</span>
+              <span data-design-text-token="label-lg">Override: LAND</span>
+            </button>
+
+            <!-- COMPONENT: button-tertiary -->
+            <button id="btn-reject" data-component-id="button-tertiary" data-component-type="button" data-component-variant="tertiary" type="button" class="inline-flex items-center justify-center gap-sm min-h-[44px] px-lg py-sm rounded-md bg-surface-card border border-border-strong text-on-surface font-label text-label-lg hover:bg-surface-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg">Reject — continue mission</span>
+            </button>
+          </footer>
+        </article>
+
+        <!-- 4d. Execution Card -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-md">
+          <header class="flex items-center justify-between gap-md">
+            <div>
+              <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">COMMAND PIPELINE</p>
+              <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">Execution</h2>
+            </div>
+            <span id="exec-status-label" class="font-mono text-mono-sm text-text-secondary" data-design-text-token="mono-sm">Awaiting operator gate</span>
+          </header>
+
+          <!-- 3-step horizontal timeline -->
+          <div class="grid grid-cols-3 gap-sm bg-surface-inner border border-border rounded-md p-md">
+            <div class="flex flex-col gap-xs">
+              <div class="flex items-center gap-xs">
+                <span id="step-1-dot" class="w-2.5 h-2.5 rounded-full bg-border-strong inline-block" aria-hidden="true"></span>
+                <span class="font-label text-label-md text-text-secondary" data-design-text-token="label-md">Requested</span>
+              </div>
+              <span id="step-1-ms" class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">— ms</span>
+            </div>
+
+            <div class="flex flex-col gap-xs border-l border-border pl-md">
+              <div class="flex items-center gap-xs">
+                <span id="step-2-dot" class="w-2.5 h-2.5 rounded-full bg-border-strong inline-block" aria-hidden="true"></span>
+                <span class="font-label text-label-md text-text-secondary" data-design-text-token="label-md">Acknowledged</span>
+              </div>
+              <span id="step-2-ms" class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">— ms</span>
+            </div>
+
+            <div class="flex flex-col gap-xs border-l border-border pl-md">
+              <div class="flex items-center gap-xs">
+                <span id="step-3-dot" class="w-2.5 h-2.5 rounded-full bg-border-strong inline-block" aria-hidden="true"></span>
+                <span class="font-label text-label-md text-text-secondary" data-design-text-token="label-md">Mode observed</span>
+              </div>
+              <span id="step-3-ms" class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">— ms</span>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </div>
+
+    <!-- 5. BOTTOM: EVENT LOG TABLE -->
+    <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-border rounded-card p-xl flex flex-col gap-md">
+      <header class="flex items-center justify-between gap-md">
+        <div>
+          <p class="font-label text-label-field uppercase text-text-secondary" data-design-text-token="label-field">AUDIT TRAIL</p>
+          <h2 class="font-title text-title-md text-deep-ink" data-design-text-token="title-md">Event log</h2>
+        </div>
+        <span class="font-mono text-mono-sm text-text-secondary tabular-nums" data-design-text-token="mono-sm">5 events · UTC</span>
+      </header>
+
+      <!-- COMPONENT: table-standard -->
+      <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-border">
+              <th scope="col" class="py-sm pr-lg font-label text-label-field uppercase text-text-secondary">
+                <span data-design-text-token="label-field">TIME</span>
+              </th>
+              <th scope="col" class="py-sm px-lg font-label text-label-field uppercase text-text-secondary">
+                <span data-design-text-token="label-field">EVENT</span>
+              </th>
+              <th scope="col" class="py-sm px-lg font-label text-label-field uppercase text-text-secondary">
+                <span data-design-text-token="label-field">ACTOR</span>
+              </th>
+              <th scope="col" class="py-sm pl-lg font-label text-label-field uppercase text-text-secondary">
+                <span data-design-text-token="label-field">DETAIL</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="event-log-body" class="divide-y divide-border">
+            <tr>
+              <td class="py-md pr-lg font-mono text-mono-sm text-text-secondary tabular-nums whitespace-nowrap">
+                <span data-design-text-token="mono-sm">14:22:08.410</span>
+              </td>
+              <td class="py-md px-lg font-title text-title-sm text-deep-ink whitespace-nowrap">
+                <span data-design-text-token="title-sm">Proposal issued</span>
+              </td>
+              <td class="py-md px-lg whitespace-nowrap">
+                <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">agent</span>
+              </td>
+              <td class="py-md pl-lg font-body text-body-sm text-text-secondary">
+                <span data-design-text-token="body-sm">Proposed ALT_HOLD · suggested spoofing (confidence 0.62) · TTL 25s</span>
+              </td>
+            </tr>
+            <tr>
+              <td class="py-md pr-lg font-mono text-mono-sm text-text-secondary tabular-nums whitespace-nowrap">
+                <span data-design-text-token="mono-sm">14:22:07.850</span>
+              </td>
+              <td class="py-md px-lg font-title text-title-sm text-deep-ink whitespace-nowrap">
+                <span data-design-text-token="title-sm">Corridor deviation warning</span>
+              </td>
+              <td class="py-md px-lg whitespace-nowrap">
+                <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">autopilot</span>
+              </td>
+              <td class="py-md pl-lg font-body text-body-sm text-text-secondary">
+                <span data-design-text-token="body-sm">GNSS-INS innovation residual reached 18.0 m (safe limit 8.0 m)</span>
+              </td>
+            </tr>
+            <tr>
+              <td class="py-md pr-lg font-mono text-mono-sm text-text-secondary tabular-nums whitespace-nowrap">
+                <span data-design-text-token="mono-sm">14:22:06.120</span>
+              </td>
+              <td class="py-md px-lg font-title text-title-sm text-deep-ink whitespace-nowrap">
+                <span data-design-text-token="title-sm">Forecast threshold breach</span>
+              </td>
+              <td class="py-md px-lg whitespace-nowrap">
+                <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">agent</span>
+              </td>
+              <td class="py-md pl-lg font-body text-body-sm text-text-secondary">
+                <span data-design-text-token="body-sm">q10 C/N0 forecast crosses 28 dB-Hz safe floor at +18s horizon</span>
+              </td>
+            </tr>
+            <tr>
+              <td class="py-md pr-lg font-mono text-mono-sm text-text-secondary tabular-nums whitespace-nowrap">
+                <span data-design-text-token="mono-sm">14:21:56.800</span>
+              </td>
+              <td class="py-md px-lg font-title text-title-sm text-deep-ink whitespace-nowrap">
+                <span data-design-text-token="title-sm">Nav unreliable soon</span>
+              </td>
+              <td class="py-md px-lg whitespace-nowrap">
+                <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">agent</span>
+              </td>
+              <td class="py-md pl-lg font-body text-body-sm text-text-secondary">
+                <span data-design-text-token="body-sm">Entered EW zone perimeter; tracked satellites dropped from 14 to 5</span>
+              </td>
+            </tr>
+            <tr>
+              <td class="py-md pr-lg font-mono text-mono-sm text-text-secondary tabular-nums whitespace-nowrap">
+                <span data-design-text-token="mono-sm">14:19:40.000</span>
+              </td>
+              <td class="py-md px-lg font-title text-title-sm text-deep-ink whitespace-nowrap">
+                <span data-design-text-token="title-sm">Corridor waypoint verified</span>
+              </td>
+              <td class="py-md px-lg whitespace-nowrap">
+                <span class="inline-flex items-center px-sm py-xs rounded-sm bg-surface-inner border border-border font-mono text-mono-sm text-deep-ink" data-design-text-token="mono-sm">operator</span>
+              </td>
+              <td class="py-md pl-lg font-body text-body-sm text-text-secondary">
+                <span data-design-text-token="body-sm">Confirmed nominal resupply transit past Depot checkpoint</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+
+    <!-- 6. COLLAPSIBLE COPILOT DRAWER (DOCKED BOTTOM-RIGHT) -->
+    <aside aria-label="Read-only Copilot drawer" class="sticky bottom-lg self-end z-40 w-[420px] max-w-full bg-surface-card border border-border-strong rounded-card overflow-hidden">
+      <!-- Drawer Header / Toggle -->
+      <div class="bg-header-bg text-on-header px-lg py-sm flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[18px] text-focus-ring" aria-hidden="true">smart_toy</span>
+          <span class="font-title text-title-sm text-on-header" data-design-text-token="title-sm">Copilot (read-only)</span>
+        </div>
+        <button id="copilot-toggle" type="button" aria-expanded="true" aria-controls="copilot-body" aria-label="Toggle Copilot drawer" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -my-sm -mr-sm rounded-md text-on-header-muted hover:text-on-header focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+          <span id="copilot-chevron" class="material-symbols-outlined text-[20px]" aria-hidden="true">keyboard_arrow_down</span>
+        </button>
+      </div>
+
+      <!-- Drawer Body -->
+      <div id="copilot-body" class="p-lg flex flex-col gap-md bg-surface-card">
+        <div class="flex items-center gap-xs px-md py-xs rounded-md bg-surface-inner border border-border text-text-secondary">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">lock</span>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Cannot approve or command</span>
+        </div>
+
+        <div class="flex flex-wrap gap-sm">
+          <button type="button" class="copilot-chip min-h-[44px] px-md py-xs rounded-md bg-surface-inner border border-border hover:border-primary text-deep-ink font-label text-label-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-md">Why ALT_HOLD and not RTL?</span>
+          </button>
+          <button type="button" class="copilot-chip min-h-[44px] px-md py-xs rounded-md bg-surface-inner border border-border hover:border-primary text-deep-ink font-label text-label-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-md">Jamming or spoofing?</span>
+          </button>
+          <button type="button" class="copilot-chip min-h-[44px] px-md py-xs rounded-md bg-surface-inner border border-border hover:border-primary text-deep-ink font-label text-label-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-md">Held-out backtest results</span>
+          </button>
+          <button type="button" class="copilot-chip min-h-[44px] px-md py-xs rounded-md bg-surface-inner border border-border hover:border-primary text-deep-ink font-label text-label-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-md">Draft incident report</span>
+          </button>
+        </div>
+
+        <div id="copilot-answer" class="hidden bg-surface-inner border border-border rounded-md p-md font-body text-body-sm text-on-surface" data-design-text-token="body-sm"></div>
+      </div>
+    </aside>
+
+  </main>
+
+  <script>
+    (function () {
+      // Copilot drawer collapse/expand
+      const toggleBtn = document.getElementById('copilot-toggle');
+      const bodyEl = document.getElementById('copilot-body');
+      const chevronEl = document.getElementById('copilot-chevron');
+      const answerEl = document.getElementById('copilot-answer');
+
+      if (toggleBtn && bodyEl) {
+        toggleBtn.addEventListener('click', function () {
+          const isOpen = toggleBtn.getAttribute('aria-expanded') === 'true';
+          toggleBtn.setAttribute('aria-expanded', String(!isOpen));
+          bodyEl.classList.toggle('hidden', isOpen);
+          if (chevronEl) {
+            chevronEl.textContent = isOpen ? 'keyboard_arrow_up' : 'keyboard_arrow_down';
+          }
+        });
+      }
+
+      const chipAnswers = {
+        'Why ALT_HOLD and not RTL?': 'RTL relies on uncorrupted GNSS positioning to fly back along the corridor. Under active spoofing (+18 m offset), ALT_HOLD arrests lateral drift immediately using barometric + INS hold.',
+        'Jamming or spoofing?': 'Clock bias jumped +412 ns alongside an 18 m GNSS-INS innovation residual while 5 satellites remain tracked — consistent with spoofing (0.62 confidence) rather than broadband jamming.',
+        'Held-out backtest results': 'Across 42 Jammertest 2025 held-out runs, ALT_HOLD gating prevented 100% of corridor boundary violations with median 16.4s lead time.',
+        'Draft incident report': 'Draft ready for RUN-JT25-0914-C2: Spoofing suspected at 14:22:06 UTC; q10 breached 28 dB-Hz floor; operator gate pending on ALT_HOLD.'
+      };
+
+      document.querySelectorAll('.copilot-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          const text = chip.textContent.trim();
+          if (answerEl) {
+            answerEl.textContent = chipAnswers[text] || 'Read-only evidence summary unavailable.';
+            answerEl.classList.remove('hidden');
+          }
+        });
+      });
+
+      // Interactive gate simulation
+      function setExecutionState(modeLabel) {
+        const badge = document.getElementById('proposal-status-badge');
+        const execLabel = document.getElementById('exec-status-label');
+        const s1Dot = document.getElementById('step-1-dot');
+        const s2Dot = document.getElementById('step-2-dot');
+        const s3Dot = document.getElementById('step-3-dot');
+        const s1Ms = document.getElementById('step-1-ms');
+        const s2Ms = document.getElementById('step-2-ms');
+        const s3Ms = document.getElementById('step-3-ms');
+
+        if (badge) {
+          badge.className = 'inline-flex items-center gap-xs px-md py-xs rounded-full bg-status-ok-bg text-on-status-ok font-label text-label-md';
+          badge.innerHTML = '<span class="material-symbols-outlined text-[16px]" aria-hidden="true">check_circle</span><span data-design-text-token="label-md">' + modeLabel + '</span>';
+        }
+        if (execLabel) execLabel.textContent = 'Command verified';
+        [s1Dot, s2Dot, s3Dot].forEach(function (d) {
+          if (d) {
+            d.classList.remove('bg-border-strong');
+            d.classList.add('bg-on-status-ok');
+          }
+        });
+        if (s1Ms) s1Ms.textContent = '18 ms';
+        if (s2Ms) s2Ms.textContent = '64 ms';
+        if (s3Ms) s3Ms.textContent = '142 ms';
+      }
+
+      const btnApprove = document.getElementById('btn-approve');
+      const btnOverride = document.getElementById('btn-override');
+      const btnReject = document.getElementById('btn-reject');
+
+      if (btnApprove) btnApprove.addEventListener('click', function () { setExecutionState('Approved: ALT_HOLD'); });
+      if (btnOverride) btnOverride.addEventListener('click', function () { setExecutionState('Override: LAND'); });
+      if (btnReject) btnReject.addEventListener('click', function () { setExecutionState('Rejected — continuing'); });
+    })();
+  </script>
+
+
+</body></html>

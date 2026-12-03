@@ -31,5 +31,7 @@ m5_out/
 m6_out/
 frontend/playwright-report/
 frontend/test-results/
+frontend/next-env.d.ts
+*.tsbuildinfo
 
 m7_out/
