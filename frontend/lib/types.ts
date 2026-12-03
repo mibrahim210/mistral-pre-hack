@@ -163,6 +163,28 @@ export interface TrailPoint {
   reported_ned: [number, number, number] | null;
 }
 
+export interface FrameMeta {
+  ts: number;
+  width: number;
+  height: number;
+  fov_deg: number;
+  camera: {
+    position: [number, number, number];
+    orientation: [number, number, number, number];
+  };
+  points: {
+    true: [number, number, number] | null;
+    reported: [number, number, number] | null;
+    ew_center: [number, number, number] | null;
+    ew_radius_m: number | null;
+    corridor_a: [number, number, number] | null;
+    corridor_b: [number, number, number] | null;
+  };
+  separation_m: number | null;
+  relative_alt_m: number | null;
+  disturbance_active: boolean;
+}
+
 export interface AgentNote {
   run_id: string;
   ts_wall: number;

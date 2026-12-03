@@ -1,0 +1,78 @@
+/**
+ * Pinhole projection from world NED coordinates (metres) to AirSim image pixels.
+ * AirSim camera frame: +X forward, +Y right, +Z down.
+ * Quaternion orientation [w, x, y, z] maps camera-frame vectors into world NED.
+ */
+
+export type Vec3 = [number, number, number];
+export type QuatWxyz = [number, number, number, number];
+
+export interface CameraProjectionParams {
+  position: Vec3;
+  orientation: QuatWxyz;
+  width: number;
+  height: number;
+  fov_deg: number;
+}
+
+export interface ProjectedPixel {
+  u: number;
+  v: number;
+  depth_m: number;
+}
+
+export function rotateWorldToCamera(dp: Vec3, q: QuatWxyz): Vec3 {
+  const [w, x, y, z] = q;
+  const norm = Math.hypot(w, x, y, z);
+  if (!Number.isFinite(norm) || norm === 0) {
+    return dp;
+  }
+  // Inverse (conjugate) of unit quaternion: (w, -x, -y, -z)
+  const qw = w / norm;
+  const qx = -x / norm;
+  const qy = -y / norm;
+  const qz = -z / norm;
+
+  const [px, py, pz] = dp;
+  // t = 2 * cross(q_vec, p)
+  const tx = 2 * (qy * pz - qz * py);
+  const ty = 2 * (qz * px - qx * pz);
+  const tz = 2 * (qx * py - qy * px);
+
+  // v = p + qw * t + cross(q_vec, t)
+  const vx = px + qw * tx + (qy * tz - qz * ty);
+  const vy = py + qw * ty + (qz * tx - qx * tz);
+  const vz = pz + qw * tz + (qx * ty - qy * tx);
+  return [vx, vy, vz];
+}
+
+export function projectNedToPixel(
+  point: Vec3 | null | undefined,
+  cam: CameraProjectionParams
+): ProjectedPixel | null {
+  if (!point || point.length !== 3) return null;
+  if (!point.every(Number.isFinite)) return null;
+  if (cam.width <= 0 || cam.height <= 0 || cam.fov_deg <= 0 || cam.fov_deg >= 180) {
+    return null;
+  }
+
+  const dp: Vec3 = [
+    point[0] - cam.position[0],
+    point[1] - cam.position[1],
+    point[2] - cam.position[2],
+  ];
+  const [vx, vy, vz] = rotateWorldToCamera(dp, cam.orientation);
+  if (vx <= 0.5) return null;
+
+  const halfFovRad = ((cam.fov_deg * Math.PI) / 180) / 2;
+  const fx = (cam.width / 2) / Math.tan(halfFovRad);
+  const fy = fx;
+
+  const u = cam.width / 2 + (fx * vy) / vx;
+  const v = cam.height / 2 + (fy * vz) / vx;
+
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+  if (u < 0 || u > cam.width || v < 0 || v > cam.height) return null;
+
+  return { u, v, depth_m: vx };
+}
