@@ -9,6 +9,7 @@ name: forewarn
 
 services:
   clickhouse:
+    restart: unless-stopped
     image: clickhouse/clickhouse-server:latest
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -28,6 +29,7 @@ services:
       retries: 20
 
   backend:
+    restart: unless-stopped
     build: ./backend
     env_file: .env
     environment:
@@ -52,6 +54,7 @@ services:
       retries: 30
 
   frontend:
+    restart: unless-stopped
     build:
       context: ./frontend
       args:
@@ -70,8 +73,9 @@ services:
   # ---- copilot profile: LibreChat + its MongoDB and Meilisearch --------------------------
   # Check env names against the LibreChat docs for the image version you pull.
   librechat:
+    restart: unless-stopped
     profiles: ["copilot"]
-    image: ghcr.io/danny-avila/librechat:latest
+    image: registry.librechat.ai/librechat-ai/librechat:v0.8.9
     env_file: .env
     environment:
       HOST: 0.0.0.0
@@ -79,21 +83,44 @@ services:
       MONGO_URI: mongodb://mongodb:27017/LibreChat
       MEILI_HOST: http://meilisearch:7700
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+      DOMAIN_CLIENT: http://localhost:3080
+      DOMAIN_SERVER: http://localhost:3080
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      ALLOW_EMAIL_LOGIN: "true"
+      DEBUG_LOGGING: "false"
+      DEBUG_CONSOLE: "false"
     ports:
       - "3080:3080"
     volumes:
       - ./librechat/librechat.yaml:/app/librechat.yaml:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    depends_on: [mongodb, meilisearch]
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
   mongodb:
+    restart: unless-stopped
     profiles: ["copilot"]
     image: mongo:7
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
   meilisearch:
+    restart: unless-stopped
     profiles: ["copilot"]
     image: getmeili/meilisearch:v1.12
     environment:
@@ -101,6 +128,11 @@ services:
       MEILI_NO_ANALYTICS: "true"
     volumes:
       - meili-data:/meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
 volumes:
   clickhouse-data:
