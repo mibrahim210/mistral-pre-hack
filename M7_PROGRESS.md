@@ -173,3 +173,13 @@ Proceed to STEP 5: update `M7_LIBRECHAT_NOTES.md`, capture the 4 screenshots to 
 - Ran `cd frontend && npx playwright test e2e/copilot.spec.ts e2e/drafting.spec.ts`: **3 passed, 0 failed, 0 skipped** (`16.9 s`).
 - Updated `m7_out/copilot-answer.png` showing `via LibreChat agent`.
 - Updated `M7_LIBRECHAT_NOTES.md` and committed.
+
+## Post-M7 Regression & Housekeeping — Step 1: Full Stub-Mode Regression (2026-12-03)
+
+- Switched `.env` to `AGENT_MODE=stub`, recreated `backend`, confirmed `/health` reported `agent_mode=stub`, `drone_mode=fake`.
+- Initial double Playwright run: Run 1 had 17 passed / 2 failed (`copilot.spec.ts` hit `copilot.py`'s 20 s first-token timeout during Large 4 reasoning and fell back to `mistral-direct`, plus a transient 60 s timeout on `console.spec.ts:266`); Run 2 passed **19/19** (2.5 m).
+- Raised provider timeouts in `backend/app/copilot.py` from `20 s` to `60 s` (`timeout=60` for LibreChat, `timeout_ms=60000` for direct Mistral) to accommodate Large 4 reasoning latency. Rebuilt `backend`; **54/54** backend tests pass (`11.00 s`).
+- Re-ran the full 19-test Playwright suite twice consecutively in `AGENT_MODE=stub`:
+  - **Clean Run 1:** **19 passed, 0 failed, 0 skipped** (`3.1 m`, exit 0)
+  - **Clean Run 2:** **19 passed, 0 failed, 0 skipped** (`3.2 m`, exit 0)
+- Restored `AGENT_MODE=mistral` in `.env`, rebuilt `backend`, and confirmed `/health` reports `agent_mode=mistral`, `drone_mode=fake`.

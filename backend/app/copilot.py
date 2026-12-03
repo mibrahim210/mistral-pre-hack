@@ -26,7 +26,7 @@ UNAVAILABLE = "[copilot unavailable: provider request failed]"
 def _librechat_tokens(settings, messages):
     from openai import OpenAI
     with OpenAI(base_url=settings.librechat_url.rstrip("/") + "/api/agents/v1",
-                api_key=settings.librechat_api_key, timeout=20, max_retries=0) as client:
+                api_key=settings.librechat_api_key, timeout=60, max_retries=0) as client:
         with client.chat.completions.create(model=settings.librechat_agent_id,
                                             messages=messages, stream=True) as stream:
             for chunk in stream:
@@ -37,7 +37,7 @@ def _librechat_tokens(settings, messages):
 
 def _mistral_tokens(settings, messages):
     from mistralai.client import Mistral
-    with Mistral(api_key=settings.mistral_api_key, timeout_ms=20000) as client:
+    with Mistral(api_key=settings.mistral_api_key, timeout_ms=60000) as client:
         stream = client.chat.stream(model=settings.mistral_model, temperature=0.2,
                                     messages=[{"role": "system", "content": SYSTEM}] + messages)
         try:
