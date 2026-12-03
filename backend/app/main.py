@@ -8,9 +8,10 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from . import db, drone
@@ -337,6 +338,40 @@ async def override_land(pid: str, x_operator_token: str | None = Header(None),
 @app.get("/drone/state")
 async def drone_state():
     return await drone.state()
+
+
+async def _proxy_camera(name: str, with_meta: bool):
+    cfg = get_settings()
+    if cfg.drone_mode == "fake":
+        raise HTTPException(404, "no simulator in fake mode")
+    if name not in ("chase", "front"):
+        raise HTTPException(404, f"unknown camera {name}")
+    suffix = f"/camera/{name}/frame" if with_meta else f"/camera/{name}"
+    url = cfg.drone_bridge_url.rstrip("/") + suffix
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            r = await client.get(url, headers={"X-Bridge-Token": cfg.bridge_token})
+    except Exception as exc:
+        raise HTTPException(503, f"bridge camera unavailable ({type(exc).__name__})")
+    if r.status_code == 404:
+        raise HTTPException(404, f"unknown camera {name}")
+    if r.status_code >= 400:
+        raise HTTPException(503, f"bridge camera unavailable (HTTP {r.status_code})")
+    headers = {"Cache-Control": "no-store"}
+    if with_meta and "x-frame-meta" in r.headers:
+        headers["X-Frame-Meta"] = r.headers["x-frame-meta"]
+        headers["Access-Control-Expose-Headers"] = "X-Frame-Meta"
+    return Response(content=r.content, media_type="image/png", headers=headers)
+
+
+@app.get("/drone/camera/{name}")
+async def drone_camera(name: str):
+    return await _proxy_camera(name, with_meta=False)
+
+
+@app.get("/drone/camera/{name}/frame")
+async def drone_camera_frame(name: str):
+    return await _proxy_camera(name, with_meta=True)
 
 
 @app.get("/readonly/snapshot")

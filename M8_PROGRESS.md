@@ -129,3 +129,9 @@
   - Added `GET /camera/{name}` and `GET /camera/{name}/frame` (token-protected, 404 on unknown camera, 503 when AirSim unreachable, `Cache-Control: no-store`, `X-Frame-Meta` exposed).
   - Wired `MAV_CMD_CONDITION_YAW` (in `GUIDED` before `LOITER`), corridor + cosmetics in `/prepare`, EW ring in `/disturbance/start`, ring removal in `/disturbance/stop`, and cosmetics/markers reset in `/reset`. Configurable via `BRIDGE_SCENE_YAW_DEG`, `BRIDGE_SCENE_FOG`, `BRIDGE_SCENE_DUST`, `BRIDGE_SCENE_TOD`.
 - `drone_bridge/tests/test_camera_scene.py`: **19 passed in 1.46 s** (16 existing + 3 new tests covering allowlist, auth, rate-limit cache, 503, `X-Frame-Meta` schema/size, markers, yaw ordering, and no extra parameter writes).
+
+## STEP 3 — Backend camera proxy (`backend/app/main.py`) (2026-12-03)
+
+- Added `GET /drone/camera/{name}` and `GET /drone/camera/{name}/frame` in `backend/app/main.py` proxying to `drone-bridge` with `X-Bridge-Token`, 2 s timeout, `image/png`, `Cache-Control: no-store`, and `X-Frame-Meta` exposed via `Access-Control-Expose-Headers`.
+- Returns `404 {"detail": "no simulator in fake mode"}` in fake mode and `503` (never echoing the token) when the bridge is down.
+- Added `backend/tests/test_camera_proxy.py`; all backend tests pass.
