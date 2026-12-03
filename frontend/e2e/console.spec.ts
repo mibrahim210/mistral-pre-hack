@@ -14,17 +14,22 @@ function operatorToken() {
   if (!line) throw new Error("Operator token is not configured");
   return line.slice(line.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "");
 }
+// Retry only idempotent reads when Docker's keep-alive connection is reset.
+// Mutating decision requests and HTTP failures are never retried.
+function read(request: APIRequestContext, url: string) {
+  return request.get(url, { maxRetries: 2 });
+}
 function headers() {
   return { "X-Operator-Token": operatorToken(), "X-Operator-Name": "m6-verifier" };
 }
 async function stop(request: APIRequestContext) {
-  const r = await (await request.get(`${API}/runs/current`)).json();
+  const r = await (await read(request, `${API}/runs/current`)).json();
   if (r?.status === "running") expect((await request.post(`${API}/runs/${r.run_id}/stop`)).ok()).toBe(true);
 }
 // Every test owns a fresh real replay. Cleanup runs even when an assertion fails.
 const test = base.extend<{ replay: RunSummary }>({
   replay: async ({ request }, use) => {
-    const health = await (await request.get(`${API}/health`)).json();
+    const health = await (await read(request, `${API}/health`)).json();
     expect(health.agent_mode).toBe("stub");
     expect(health.drone_mode).toBe("fake");
     await stop(request);
@@ -64,18 +69,18 @@ async function open(page: Page, button = "btn-approve") {
   return (await page.getByTestId("modal-proposal-id").textContent())!.trim();
 }
 async function events(request: APIRequestContext, run: string): Promise<ActionEvent[]> {
-  const res = await request.get(`${API}/runs/${run}/events`);
+  const res = await read(request, `${API}/runs/${run}/events`);
   expect(res.ok()).toBe(true);
   return res.json();
 }
 async function proposals(request: APIRequestContext, run: string): Promise<Proposal[]> {
-  return (await request.get(`${API}/proposals?run_id=${run}`)).json();
+  return (await read(request, `${API}/proposals?run_id=${run}`)).json();
 }
 function count(rows: ActionEvent[], pid: string, event: string) {
   return rows.filter((e) => e.proposal_id === pid && e.event === event).length;
 }
 async function capture(page: Page, name: string) {
-  await page.screenshot({ path: path.join(OUT, name), fullPage: true });
+  await page.screenshot({ path: path.join(OUT, name), fullPage: name !== "approval_modal.png" });
 }
 async function activeProposal(request: APIRequestContext, replay: RunSummary) {
   await expect.poll(async () => (await proposals(request, replay.run_id)).some((p) => p.state === "proposed"),
@@ -138,7 +143,7 @@ test("approval waits for Confirm; focus trapped/restored; numeric latencies and 
   await expect(confirm).toBeFocused();
   await page.waitForTimeout(3000);
   expect(count(await events(request, replay.run_id), id, "approved")).toBe(0);
-  expect((await request.get(`${API}/proposals/${id}`).then((r) => r.json())).state).toBe("proposed");
+  expect((await read(request, `${API}/proposals/${id}`).then((r) => r.json())).state).toBe("proposed");
   await capture(page, "approval_modal.png");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("approval-modal")).toBeHidden();
@@ -225,7 +230,7 @@ test("new incoming proposal never retargets an open confirmation", async ({ page
   await signIn(page);
   await pending(page);
   const id = await open(page);
-  const original = await (await request.get(`${API}/proposals/${id}`)).json();
+  const original = await (await read(request, `${API}/proposals/${id}`)).json();
   const newer = { ...original, id: `prop-retarget-${Date.now()}`, created_wall: original.created_wall + 1 };
   socket!.send(JSON.stringify({ type: "proposal", data: newer }));
   await expect(page.getByTestId("agent-proposal-card")).toContainText(newer.id);
@@ -295,7 +300,7 @@ test("record uses this test's run, complete timeline, recorded config and JSON e
   await expect(page.getByTestId("record-timelines")).toContainText("5. Observed outcome");
   await expect(page.getByText("Policy recorded for this run", { exact: true })).toBeVisible();
   await expect(page.getByText(/drone_mode=fake/)).toContainText("agent_mode=stub");
-  const record = await (await request.get(`${API}/runs/${replay.run_id}/record`)).json();
+  const record = await (await read(request, `${API}/runs/${replay.run_id}/record`)).json();
   expect(record.events.filter((e: ActionEvent) => e.event === "run_config")).toHaveLength(1);
   expect(record.settings).toEqual(record.run_config.settings);
   await capture(page, "record.png");
@@ -316,7 +321,7 @@ test("backtest held-out cards match final.csv and chart data, with qualified met
   const csv = fs.readFileSync(path.join(ROOT, "m3_out", "final.csv"), "utf8").trim().split(/\r?\n/);
   const columns = csv[0].split(",");
   const rows = csv.slice(1).map((line) => Object.fromEntries(line.split(",").map((v, i) => [columns[i], v])));
-  const backtest = await (await request.get(`${API}/backtest`)).json();
+  const backtest = await (await read(request, `${API}/backtest`)).json();
   const heldOut = backtest.rows.filter((r: { split: string; profile: string }) => r.split === "holdout" && r.profile === "REVIEW");
   expect(heldOut.length).toBeGreaterThan(0);
   for (const expected of heldOut) {
@@ -339,7 +344,7 @@ test("failed backtest series request displays an error", async ({ page }) => {
     status: 503, contentType: "application/json", body: JSON.stringify({ detail: "series unavailable" }),
   }));
   await page.goto("/backtest");
-  await expect(page.getByRole("alert")).toContainText("Series 2.1.2: series unavailable");
+  await expect(page.getByRole("alert").filter({ hasText: "Series 2.1.2: series unavailable" })).toBeVisible();
 });
 
 test("copilot assistant bubble gets response text after POST completes", async ({ page }) => {
