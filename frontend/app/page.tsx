@@ -44,7 +44,7 @@ export default function MissionControlPage() {
 
   const [selectedScenario, setSelectedScenario] = useState<string>("2.1.1");
   const [speed, setSpeed] = useState<number>(2);
-  const [jumpBeforeAttack, setJumpBeforeAttack] = useState<boolean>(true);
+  const [startFromDataStart, setStartFromDataStart] = useState<boolean>(true);
   const [controlBusy, setControlBusy] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const [modal, setModal] = useState<{ kind: DecisionAction; proposalId: string } | null>(null);
@@ -66,21 +66,28 @@ export default function MissionControlPage() {
 
   const contextS = health?.settings.context_s;
   const thresholdDbhz = health?.settings.threshold_dbhz;
-  const jumpMinutes = contextS != null ? Math.round(((contextS + 60) / 60) * 10) / 10 : "—";
+  const isRunning = run?.status === "running";
+  const activeScenarioId = isRunning && run ? run.scenario_id : selectedScenario;
+  const activeSpeed = isRunning && run ? run.speed : speed;
+  const activeDriftStart = isRunning
+    ? run?.drift_start ??
+      scenarios.find((s) => s.scenario_id === run?.scenario_id)?.drift_start ??
+      null
+    : scenarios.find((s) => s.scenario_id === selectedScenario)?.drift_start ?? null;
 
   const handleStart = async () => {
-    if (contextS == null || run?.status === "running") return;
+    if (contextS == null || isRunning) return;
     setControlBusy(true);
     setControlError(null);
     try {
       const sc = scenarios.find((s) => s.scenario_id === selectedScenario);
       let start: string | undefined;
-      if (sc?.drift_start) {
+      if (startFromDataStart && sc) {
         const dataStartMs = parseUtcMs(sc.data_start);
         if (dataStartMs !== null) {
           start = formatIsoUtc(dataStartMs);
         }
-      } else if (jumpBeforeAttack && sc) {
+      } else if (!startFromDataStart && sc) {
         const winMs = parseUtcMs(sc.window_start);
         const dataStartMs = parseUtcMs(sc.data_start);
         if (winMs !== null) {
@@ -197,18 +204,13 @@ export default function MissionControlPage() {
                 <span>REPLAY · real Jammertest 2025 RF data · simulated corridor</span>
               </span>
 
-              {(run?.drift_start ?? scenarios.find((s) => s.scenario_id === selectedScenario)?.drift_start) && (
+              {activeDriftStart && (
                 <span
                   data-testid="drift-start-chip"
                   className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-inner border border-border text-text-secondary font-mono text-mono-sm tabular-nums"
                 >
                   Simulated GPS drift starts at the recorded signal crossing (
-                  {formatUtcTime(
-                    run?.drift_start ??
-                      scenarios.find((s) => s.scenario_id === selectedScenario)?.drift_start,
-                    false
-                  )}{" "}
-                  GPS)
+                  {formatUtcTime(activeDriftStart, false)} GPS)
                 </span>
               )}
 
@@ -275,15 +277,15 @@ export default function MissionControlPage() {
             <label className="flex items-center gap-2">
               <span className="label-field">SCENARIO</span>
               <select
-                value={selectedScenario}
+                value={activeScenarioId}
                 onChange={(e) => setSelectedScenario(e.target.value)}
-                disabled={controlBusy}
+                disabled={controlBusy || isRunning}
                 aria-label="Select scenario"
                 data-testid="scenario-select"
-                className="min-h-[44px] px-3 rounded-md border border-border-strong bg-surface-card font-mono text-mono-sm text-deep-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                className="min-h-[44px] px-3 rounded-md border border-border-strong bg-surface-card font-mono text-mono-sm text-deep-ink disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 {scenarios.length === 0 ? (
-                  <option value="2.1.1">2.1.1 (loading…)</option>
+                  <option value={activeScenarioId}>{activeScenarioId} (loading…)</option>
                 ) : (
                   scenarios.map((sc) => (
                     <option key={sc.scenario_id} value={sc.scenario_id}>
@@ -297,14 +299,17 @@ export default function MissionControlPage() {
             <label className="flex items-center gap-2">
               <span className="label-field">SPEED</span>
               <select
-                value={speed}
+                value={activeSpeed}
                 onChange={(e) => setSpeed(Number(e.target.value))}
-                disabled={controlBusy}
+                disabled={controlBusy || isRunning}
                 aria-label="Replay speed"
                 data-testid="speed-select"
-                className="min-h-[44px] px-3 rounded-md border border-border-strong bg-surface-card font-mono text-mono-sm text-deep-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                className="min-h-[44px] px-3 rounded-md border border-border-strong bg-surface-card font-mono text-mono-sm text-deep-ink disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
-                {SPEEDS.map((sp) => (
+                {(SPEEDS.includes(activeSpeed as (typeof SPEEDS)[number])
+                  ? SPEEDS
+                  : [...SPEEDS, activeSpeed]
+                ).map((sp) => (
                   <option key={sp} value={sp}>
                     {sp}×
                   </option>
@@ -315,13 +320,14 @@ export default function MissionControlPage() {
             <label className="inline-flex items-center gap-2 min-h-[44px] px-2 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={jumpBeforeAttack}
-                onChange={(e) => setJumpBeforeAttack(e.target.checked)}
+                checked={startFromDataStart}
+                onChange={(e) => setStartFromDataStart(e.target.checked)}
+                disabled={controlBusy || isRunning}
                 data-testid="jump-checkbox"
-                className="w-4 h-4 rounded border-border-strong text-primary focus:ring-focus-ring"
+                className="w-4 h-4 rounded border-border-strong text-primary focus:ring-focus-ring disabled:opacity-60"
               />
               <span className="font-body text-body-sm text-on-surface">
-                Start {jumpMinutes} min before the attack window
+                Start from data start (full forecast context)
               </span>
             </label>
 

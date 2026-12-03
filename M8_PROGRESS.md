@@ -166,3 +166,12 @@
 - Wrote `M8_CAMERA_NOTES.md` covering camera settings, endpoints & `X-Frame-Meta` schema, scene settings, framing candidates, FPS/resources, label pixel accuracy, Run A/B table, test counts, known limits, and rollback steps.
 - Final state: `AGENT_MODE=mistral`, `DRONE_MODE=fake`, no AirSim/SITL/bridge running, no replay running, `git status` clean.
 
+# M8c — Final Visual Polish Before Recording
+
+## Item 1 — Context bar honesty (`frontend/app/page.tsx`, `frontend/e2e/context-bar.spec.ts`) (2026-12-03)
+
+- While a run is active (`run.status === "running"`), the scenario and speed `<select>` controls display `run.scenario_id` and `run.speed` and are disabled; the drift chip displays `run.drift_start` (falling back to the selected scenario's `drift_start` when idle).
+- Renamed the start-offset checkbox to `"Start from data start (full forecast context)"` and ensured checking it sends `start = data_start` (including for scenarios with `drift_start`).
+- Added `frontend/e2e/context-bar.spec.ts` (**2 passed, 0 failed**).
+
+
