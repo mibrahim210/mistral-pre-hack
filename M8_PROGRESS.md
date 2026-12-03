@@ -11,3 +11,10 @@
 - `backend/app/engine.py` (minimal authorised edit): `Run` and `Run.summary()` now include `drift_start`, `Engine.start` queries `coalesce(drift_start, window_start) AS drift_start`, and `Engine._loop` triggers disturbance at `run.drift_start or run.window_start`. Added `backend/tests/test_drift_timing.py`.
 - `backend/app/main.py`: `GET /scenarios` returns `drift_start`; `run_config` event records `drift_start` and `mistral_model`.
 - `frontend/lib/types.ts` & `frontend/app/page.tsx`: added `drift_start` chip (`Simulated GPS drift starts at the recorded signal crossing (HH:MM:SS GPS)`) and set default replay start to `data_start` for scenarios with `drift_start`.
+
+## Item 2 — Classification honesty (`agent.py` `SYSTEM`) (2026-12-03)
+
+- Added the single classification honesty rule to `backend/app/agent.py` `SYSTEM` (no changes to `Decision`, model, or flow).
+- Added `backend/tests/test_classification_honesty.py` covering the `SYSTEM` rule and 3 evidence fixtures (`spoofing` on `capture_suspected=True`, `jamming` on `no_obs_s_60s>=10`/`sats_min_60s<=4`, `unknown` on `2.1.1` C/N0 drop with 15 sats and 0 `no_obs`).
+- Backend pytest: **60 passed in 3.30 s**.
+- Real Mistral Large 4 (`mistral-large-4-0`, `reasoning_effort="low"`) call on `2.1.1` crossing evidence (`avg_cn0=21.5`, `sats_min_60s=15`, `no_obs_s_60s=0`, `capture_suspected=False`): returned `suggested_type="unknown"`, `action="ALT_HOLD"`, `type_confidence=0.6`, explicitly citing that neither capture nor jamming criteria were met.

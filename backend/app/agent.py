@@ -39,6 +39,9 @@ Never propose Return-to-Launch: under spoofing it trusts false coordinates.
 Classification of jamming vs spoofing is experimental: use "unknown" when unsure. Low C/N0 spread
 alone is NOT a spoofing signature (it also occurs under heavy jamming). High C/N0 on very few
 satellites suggests possible spoofer capture.
+suggested_type: use 'spoofing' only if capture_suspected is true; use 'jamming' only if
+last_60s.no_obs_s_60s >= 10 or last_60s.sats_min_60s <= 4; otherwise 'unknown'. C/N0 level or
+spread alone cannot distinguish them.
 
 Use only the evidence given. Answer with ONE JSON object and nothing else:
 {"interference_detected": bool, "suggested_type": "jamming"|"spoofing"|"unknown",
