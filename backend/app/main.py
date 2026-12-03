@@ -345,6 +345,7 @@ def snapshot():
     bt = _backtest_data()
     out = {
         "run": run.summary() if run else None,
+        "latest_run": None,
         "proposals": [],
         "events": [],
         "backtest_holdout": [r for r in bt["rows"] if r.get("split") == "holdout"],
@@ -353,6 +354,16 @@ def snapshot():
     if run:
         out["proposals"] = store.list(run.run_id)[:10]
         out["events"] = run_events(run.run_id)[-40:]
+    else:
+        try:
+            recent = db.query("SELECT * FROM runs ORDER BY started_wall DESC LIMIT 1")
+            if recent:
+                lr = dict(recent[0])
+                out["latest_run"] = lr
+                out["proposals"] = store.list(lr["run_id"])[:10]
+                out["events"] = run_events(lr["run_id"])[-40:]
+        except Exception:
+            pass
     return out
 
 

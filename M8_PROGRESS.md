@@ -18,3 +18,9 @@
 - Added `backend/tests/test_classification_honesty.py` covering the `SYSTEM` rule and 3 evidence fixtures (`spoofing` on `capture_suspected=True`, `jamming` on `no_obs_s_60s>=10`/`sats_min_60s<=4`, `unknown` on `2.1.1` C/N0 drop with 15 sats and 0 `no_obs`).
 - Backend pytest: **60 passed in 3.30 s**.
 - Real Mistral Large 4 (`mistral-large-4-0`, `reasoning_effort="low"`) call on `2.1.1` crossing evidence (`avg_cn0=21.5`, `sats_min_60s=15`, `no_obs_s_60s=0`, `capture_suspected=False`): returned `suggested_type="unknown"`, `action="ALT_HOLD"`, `type_confidence=0.6`, explicitly citing that neither capture nor jamming criteria were met.
+
+## Item 3 — Copilot DOMAIN BRIEF & `latest_run` snapshot (2026-12-03)
+
+- Added `DOMAIN BRIEF` (covering `ALT_HOLD`/`LAND`, why `RTL` is disallowed under spoofing, jamming vs spoofing experimental classification, held-out backtest summary `2.1.2` / `3.3.1`, and `latest_run` fallback when no run is active) to `backend/app/copilot.py` `SYSTEM`.
+- Wrote identical instructions to `librechat/AGENT_INSTRUCTIONS.md` for the user to paste into the **"Forewarn Copilot"** agent in LibreChat (`http://localhost:3080`).
+- Extended `GET /readonly/snapshot` in `backend/app/main.py` with `latest_run` (plus its proposals and events when no run is active).
