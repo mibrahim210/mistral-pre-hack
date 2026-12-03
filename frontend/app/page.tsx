@@ -150,6 +150,7 @@ export default function MissionControlPage() {
       : "—";
 
   const sepM =
+    health?.drone_mode === "bridge" && !droneState?.simulated &&
     typeof droneState?.separation_m === "number" && Number.isFinite(droneState.separation_m)
       ? droneState.separation_m
       : null;
@@ -352,6 +353,7 @@ export default function MissionControlPage() {
             />
 
             <TacticalMapCard
+              fakeMode={health?.drone_mode === "fake" || Boolean(droneState?.simulated)}
               separationM={sepM}
               disturbanceActive={Boolean(droneState?.disturbance_active)}
             />
@@ -394,6 +396,9 @@ export default function MissionControlPage() {
                 >
                   {sepM !== null ? sepM.toFixed(1) : "—"}
                 </span>
+                {(health?.drone_mode === "fake" || droneState?.simulated) && (
+                  <span className="font-body text-body-sm text-text-secondary">Fake mode: GPS error not measured</span>
+                )}
               </div>
 
               <div className="bg-surface-card border border-border rounded-card p-4 flex flex-col justify-between gap-1">

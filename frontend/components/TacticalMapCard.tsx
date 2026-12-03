@@ -5,13 +5,15 @@ import { Ruler } from "lucide-react";
 interface TacticalMapCardProps {
   separationM: number | null;
   disturbanceActive: boolean;
+  fakeMode: boolean;
 }
 
 export function TacticalMapCard({
   separationM,
   disturbanceActive,
+  fakeMode,
 }: TacticalMapCardProps) {
-  const sep = typeof separationM === "number" && Number.isFinite(separationM)
+  const sep = !fakeMode && typeof separationM === "number" && Number.isFinite(separationM)
     ? separationM
     : null;
   // Cap visual offset to 40 px proportional to separation_m (e.g. 2.5 px per metre)
@@ -22,7 +24,7 @@ export function TacticalMapCard({
   const repY = 70 + offsetPx * 0.45;
 
   return (
-    <article className="bg-surface-card border border-border rounded-card p-5 flex flex-col gap-4">
+    <article data-testid="tactical-map" className="bg-surface-card border border-border rounded-card p-5 flex flex-col gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="label-field">2D TACTICAL MAP</p>
@@ -42,6 +44,7 @@ export function TacticalMapCard({
         </span>
       </header>
 
+      {fakeMode && <p className="font-body text-body-sm text-text-secondary">Fake mode: GPS error not measured; no position offset shown.</p>}
       <div className="bg-surface-inner border border-border rounded-md p-4">
         <svg
           viewBox="0 0 760 140"
