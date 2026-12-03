@@ -185,6 +185,17 @@
 - Set `user: "1000:1000"` (avoiding `unable to find user node` containerd passwd lookup) and replaced healthcheck with plain HTTP check `["CMD", "wget", "-qO-", "http://localhost:3080/"]`.
 - Recreated `forewarn-librechat-1`; `docker compose --profile copilot ps` reports all **6/6** services `running (healthy)`.
 
+## Item 5 — Mistral client warm-up (`backend/app/main.py`, `backend/tests/test_warmup.py`) (2026-12-03)
+
+- Added non-blocking background `_warmup_mistral()` in `backend/app/main.py` (`agent.py` untouched), invoked at startup and `POST /runs` via `asyncio.create_task`, calling `agent._get_mistral_client(key).models.list()` and logging duration (`168.8–266.1 ms`).
+- Backend pytest: **66 passed in 4.13 s** (63 existing + 3 new warm-up tests).
+- 3-cycle benchmark (`2.1.1`, speed 2, start `07:14:20`, `AGENT_MODE=mistral`, `DRONE_MODE=fake`, each proposal rejected):
+  - Cycle 1 (`run-20261203T221425-9f99`): `19.673 s`
+  - Cycle 2 (`run-20261203T221522-5818`): `19.085 s`
+  - Cycle 3 (`run-20261203T221619-f926`): `30.660 s`
+  - **Median:** **`19.673 s`** vs M7 baseline median `16.1 s` — **no gain** (server-side Large 4 inference variance dominates the ~200 ms TLS/client init). Warm-up kept as harmless non-blocking hygiene.
+
+
 
 
 

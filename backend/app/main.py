@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import db, drone
+from . import agent, db, drone
 from .bus import bus
 from .config import get_settings
 from .copilot import stream_answer
@@ -43,10 +43,28 @@ async def _expiry_loop():
             log.exception("expiry loop")
 
 
+async def _warmup_mistral(trigger: str) -> None:
+    cfg = get_settings()
+    if cfg.agent_mode != "mistral" or not cfg.mistral_api_key:
+        return
+    t0 = time.perf_counter()
+    try:
+        def _do():
+            client = agent._get_mistral_client(cfg.mistral_api_key)
+            client.models.list()
+
+        await asyncio.to_thread(_do)
+        log.info("mistral warmup (%s) ok in %.1f ms", trigger, (time.perf_counter() - t0) * 1000.0)
+    except Exception as exc:
+        log.warning("mistral warmup (%s) failed in %.1f ms: %s", trigger, (time.perf_counter() - t0) * 1000.0, exc)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(_expiry_loop())
+    warmup = asyncio.create_task(_warmup_mistral("startup"))
     yield
+    warmup.cancel()
     task.cancel()
     await engine.stop("shutdown")
     langfuse.flush()
@@ -165,6 +183,7 @@ async def start_run(req: RunReq):
         "timestral_model": s.timestral_model, "drift_start": getattr(run, "drift_start", None),
         "allowed_actions": sorted(s.allowed), "trace_url": _langfuse_trace_url(),
     })
+    asyncio.create_task(_warmup_mistral("start_run"))
     return run.summary()
 
 
