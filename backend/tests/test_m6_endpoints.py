@@ -77,7 +77,10 @@ def test_run_record_and_404(monkeypatch):
     assert rec["events"][0]["detail"] == {"speed": 10.0}
     assert rec["proposals"] == [{"id": "prop-1", "run_id": "run-1"}]
     assert "real" in rec["provenance"] and "simulated" in rec["provenance"]
-    assert rec["settings"]["threshold_dbhz"] == main.s.review_threshold_dbhz
+    assert rec["settings"] is None
+    assert rec["run_config"] is None
+    assert rec["provenance"]["drone_mode"] is None
+    assert rec["provenance"]["agent_mode"] is None
 
     with pytest.raises(HTTPException) as exc:
         main.run_record("missing-run")
@@ -102,3 +105,64 @@ def test_health_and_snapshot(monkeypatch):
     assert len(snap["backtest_holdout"]) == 4
     assert {r["scenario"] for r in snap["backtest_holdout"]} == {"2.1.2", "3.3.1"}
     assert len(snap["backtest_notes"]) == 4
+
+
+def test_start_records_configuration_after_engine_start(monkeypatch):
+    import asyncio
+    calls = []
+
+    class Run:
+        run_id = "run-recorded"
+
+        def summary(self):
+            return {"run_id": self.run_id}
+
+    async def start(*args):
+        calls.append("started")
+        return Run()
+
+    def log(run_id, pid, event, actor, detail):
+        assert calls == ["started"]
+        assert (run_id, pid, event, actor) == ("run-recorded", "", "run_config", "system")
+        assert detail["settings"] == main.health()["settings"]
+        assert detail["drone_mode"] == main.s.drone_mode
+        assert detail["agent_mode"] == main.s.agent_mode
+        assert detail["timestral_model"] == main.s.timestral_model
+        assert detail["allowed_actions"] == sorted(main.s.allowed)
+        assert not any("token" in key.lower() or "secret" in key.lower() for key in detail)
+        calls.append("recorded")
+
+    monkeypatch.setattr(main.engine, "start", start)
+    monkeypatch.setattr(db, "log_event", log)
+    monkeypatch.setattr(db, "query", lambda *args: [{"ok": 1}])
+    assert asyncio.run(main.start_run(main.RunReq(scenario_id="2.1.1"))) == {"run_id": "run-recorded"}
+    assert calls == ["started", "recorded"]
+
+
+def test_record_uses_run_configuration_after_settings_change(monkeypatch):
+    import json
+    recorded = {"settings": {**main._health_settings(), "threshold_dbhz": 19.5},
+                "drone_mode": "fake", "agent_mode": "stub",
+                "timestral_model": "recorded-model", "allowed_actions": ["LAND"],
+                "trace_url": "https://example.test/recorded/{trace_id}"}
+
+    def query(sql, params=None):
+        if "FROM runs" in sql:
+            return [{"run_id": "historic", "settings": "{}"}]
+        if "FROM forecasts" in sql:
+            return [{"count": 0, "median_latency_ms": float("nan")}]
+        if "FROM action_events" in sql:
+            return [{"event": "run_config", "detail": json.dumps(recorded)}]
+        raise AssertionError(sql)
+
+    monkeypatch.setattr(db, "query", query)
+    monkeypatch.setattr(main.store, "list", lambda *_: [])
+    monkeypatch.setattr(main.s, "review_threshold_dbhz", 27.0)
+    monkeypatch.setattr(main.s, "drone_mode", "bridge")
+    monkeypatch.setattr(main.s, "agent_mode", "mistral")
+    rec = main.run_record("historic")
+    assert rec["settings"] == recorded["settings"]
+    assert rec["run_config"] == recorded
+    assert rec["provenance"]["drone_mode"] == "fake"
+    assert rec["provenance"]["agent_mode"] == "stub"
+    assert rec["trace_url"] == recorded["trace_url"]

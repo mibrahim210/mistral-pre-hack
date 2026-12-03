@@ -233,7 +233,14 @@ export interface RunListRow {
 
 export interface RunRecord {
   run: RunListRow;
-  settings: HealthSettings;
+  settings: HealthSettings | null;
+  run_config: {
+    settings: HealthSettings;
+    drone_mode: string;
+    agent_mode: string;
+    timestral_model: string;
+    allowed_actions: string[];
+  } | null;
   forecast_summary: {
     count: number;
     median_latency_ms: number | null;
@@ -245,7 +252,7 @@ export interface RunRecord {
   provenance: {
     real: string;
     simulated: string;
-    drone_mode: string;
-    agent_mode: string;
+    drone_mode: string | null;
+    agent_mode: string | null;
   };
 }

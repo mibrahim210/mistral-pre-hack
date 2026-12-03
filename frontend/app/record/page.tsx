@@ -28,7 +28,7 @@ function ProposalTimeline({
 }: {
   proposal: Proposal;
   events: ActionEvent[];
-  threshold: number;
+  threshold: number | null;
   traceUrlTemplate: string | null;
 }) {
   const propEvents = events.filter((e) => e.proposal_id === proposal.id);
@@ -124,7 +124,7 @@ function ProposalTimeline({
                   {String(alertDetail?.reason ?? proposal.evidence?.trigger ?? "—")}
                 </span>
                 {typeof proposal.evidence?.forecast?.q10_min === "number"
-                  ? ` · q10 min ${proposal.evidence.forecast.q10_min.toFixed(1)} dB-Hz vs ${threshold.toFixed(1)} dB-Hz alert threshold.`
+                  ? ` · q10 min ${proposal.evidence.forecast.q10_min.toFixed(1)} dB-Hz vs ${threshold?.toFixed(1) ?? "—"} dB-Hz alert threshold.`
                   : "."}
               </>
             ) : (
@@ -491,7 +491,7 @@ function RecordContent() {
                     key={p.id}
                     proposal={p}
                     events={record.events}
-                    threshold={record.settings.threshold_dbhz}
+                    threshold={record.settings?.threshold_dbhz ?? null}
                     traceUrlTemplate={record.trace_url}
                   />
                 ))}
@@ -538,18 +538,19 @@ function RecordContent() {
                 </p>
                 {record && (
                   <p className="font-mono text-mono-sm text-deep-ink pt-1">
-                    drone_mode={record.provenance.drone_mode} · agent_mode=
-                    {record.provenance.agent_mode}
+                    {record.run_config
+                      ? `drone_mode=${record.provenance.drone_mode} · agent_mode=${record.provenance.agent_mode} · model=${record.run_config.timestral_model} · allowed_actions=${record.run_config.allowed_actions.join(", ")}`
+                      : "configuration not recorded"}
                   </p>
                 )}
               </div>
 
               <div className="border-t border-border pt-3 flex flex-col gap-1">
-                <span className="label-field">FROZEN GATE POLICY</span>
+                <span className="label-field">Policy recorded for this run</span>
                 <p className="font-mono text-mono-sm text-deep-ink">
-                  {record
+                  {record?.settings
                     ? `alert_threshold = ${record.settings.threshold_dbhz.toFixed(1)} dB-Hz · ttl = ${record.settings.ttl_s}s · context = ${record.settings.context_s}s · horizon = ${record.settings.horizon_s}s · human_gate = required`
-                    : "human_gate = required"}
+                    : "configuration not recorded"}
                 </p>
               </div>
             </article>

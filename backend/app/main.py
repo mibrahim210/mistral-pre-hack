@@ -158,6 +158,11 @@ async def start_run(req: RunReq):
         run = await engine.start(req.scenario_id, req.speed, req.start, req.end)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
+    db.log_event(run.run_id, "", "run_config", "system", {
+        "settings": _health_settings(), "drone_mode": s.drone_mode,
+        "agent_mode": s.agent_mode, "timestral_model": s.timestral_model,
+        "allowed_actions": sorted(s.allowed), "trace_url": _langfuse_trace_url(),
+    })
     return run.summary()
 
 
@@ -212,19 +217,23 @@ def run_record(run_id: str):
     f_med = fsum[0]["median_latency_ms"] if fsum and f_count > 0 else None
     if isinstance(f_med, float) and not math.isfinite(f_med):
         f_med = None
+    events = run_events(run_id)
+    recorded = next((e["detail"] for e in events
+                     if e["event"] == "run_config" and isinstance(e["detail"], dict)), None)
     return {
         "run": run_row,
-        "settings": _health_settings(),
+        "settings": recorded.get("settings") if recorded else None,
+        "run_config": recorded,
         "forecast_summary": {"count": f_count, "median_latency_ms": float(f_med) if f_med is not None else None},
-        "events": run_events(run_id),
+        "events": events,
         "proposals": store.list(run_id),
         "generated_wall": time.time(),
-        "trace_url": _langfuse_trace_url(),
+        "trace_url": recorded.get("trace_url") if recorded else None,
         "provenance": {
             "real": "Jammertest 2025 receiver C/N0 and satellite counts (RINEX 1 Hz), attack windows from the test plan.",
             "simulated": "Drone, corridor, and GPS-glitch disturbance (ArduPilot SITL + AirSim in bridge mode; acknowledgements simulated in fake mode).",
-            "drone_mode": s.drone_mode,
-            "agent_mode": s.agent_mode,
+            "drone_mode": recorded.get("drone_mode") if recorded else None,
+            "agent_mode": recorded.get("agent_mode") if recorded else None,
         },
     }
 
