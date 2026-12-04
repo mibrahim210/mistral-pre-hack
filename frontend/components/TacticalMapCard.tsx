@@ -84,22 +84,33 @@ export function TacticalMapCard({
           />
 
           {disturbanceActive && (
-            <g>
+            <g data-testid="tactical-ew-zone">
               <circle
                 cx="430"
                 cy="70"
                 r="56"
-                fill="#FEE4E2"
-                fillOpacity="0.4"
-                stroke="#B42318"
-                strokeWidth="1.5"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="3.5"
+                strokeOpacity="0.85"
+                strokeDasharray="5 3"
+              />
+              <circle
+                data-testid="tactical-ew-circle"
+                cx="430"
+                cy="70"
+                r="56"
+                fill="#FAE8FF"
+                fillOpacity="0.45"
+                stroke="#C026D3"
+                strokeWidth="2"
                 strokeDasharray="5 3"
               />
               <text
                 x="430"
                 y="135"
                 textAnchor="middle"
-                fill="#B42318"
+                fill="#A21CAF"
                 fontFamily="IBM Plex Sans, sans-serif"
                 fontSize="11"
                 fontWeight="600"
@@ -233,6 +244,14 @@ export function TacticalMapCard({
                 aria-hidden="true"
               />
               <span>GPS-reported position</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-body text-body-sm text-text-secondary">
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: "#C026D3" }}
+                aria-hidden="true"
+              />
+              <span>EW zone</span>
             </span>
           </div>
           <span className="font-mono text-mono-sm text-text-secondary">

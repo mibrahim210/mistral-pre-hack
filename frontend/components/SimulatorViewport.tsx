@@ -442,9 +442,9 @@ export function SimulatorViewport({
         y: projected.pEw.v,
         width: 78,
         text: "EW zone",
-        fill: "#FEE4E2",
-        stroke: "#B42318",
-        textColor: "#B42318",
+        fill: disturbanceActive ? "#F5D0FE" : "#FAE8FF",
+        stroke: disturbanceActive ? "#C026D3" : "#A21CAF",
+        textColor: "#86198F",
         testId: "pill-ew-zone",
         anchorX: projected.pEw.u,
         anchorY: projected.pEw.v,
@@ -637,8 +637,8 @@ export function SimulatorViewport({
       {(
         [
           { key: "corridor", label: "Corridor", color: "#067647" },
-          { key: "ew", label: "EW zone", color: "#B42318" },
-          { key: "truePath", label: "True path", color: "#B42318" },
+          { key: "ew", label: "EW zone", color: "#C026D3" },
+          { key: "truePath", label: "True path", color: "#D92D20" },
           { key: "reported", label: "GPS-reported", color: "#2457C5" },
         ] as const
       ).map((item) => (
@@ -805,16 +805,32 @@ export function SimulatorViewport({
                     </g>
                   )}
 
-                  {/* EW zone: dashed red circle projected onto ground plane */}
+                  {/* EW zone: magenta dashed ellipse with white halo for sandy-terrain contrast */}
                   {layers.ew && projected.ewCirclePts.length >= 3 && (
                     <g data-testid="overlay-ew-circle">
                       <polygon
+                        data-testid="overlay-ew-halo"
                         points={projected.ewCirclePts
                           .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
                           .join(" ")}
-                        fill={disturbanceActive ? "rgba(180,35,24,0.14)" : "rgba(180,35,24,0.05)"}
-                        stroke="#B42318"
-                        strokeWidth={disturbanceActive ? 2.6 : 1.8}
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth={disturbanceActive ? 5.2 : 4.2}
+                        strokeOpacity={0.85}
+                        strokeDasharray="8 6"
+                      />
+                      <polygon
+                        data-testid="overlay-ew-stroke"
+                        points={projected.ewCirclePts
+                          .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
+                          .join(" ")}
+                        fill={
+                          disturbanceActive
+                            ? "rgba(217,70,239,0.20)"
+                            : "rgba(192,38,211,0.07)"
+                        }
+                        stroke={disturbanceActive ? "#D946EF" : "#C026D3"}
+                        strokeWidth={disturbanceActive ? 3.0 : 2.2}
                         strokeDasharray="8 6"
                       />
                     </g>
