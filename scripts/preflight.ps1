@@ -98,7 +98,7 @@ try {
   Check "Stability flags active" $flagsOk "traces=$($flags.traces), serialize=$($flags.serialize); expected=$expectedTraces/$expectedSerialize"
   $dressingFlag = if ($flags.dressing) { $flags.dressing } else { 'off' }
   $debrisFlag = if ($flags.debris) { $flags.debris } else { 'off' }
-  $gradeFlag = if ($envMap.ContainsKey('NEXT_PUBLIC_SIM_GRADE')) { $envMap['NEXT_PUBLIC_SIM_GRADE'] } else { 'off' }
+  $gradeFlag = if ($cfg['NEXT_PUBLIC_SIM_GRADE']) { $cfg['NEXT_PUBLIC_SIM_GRADE'] } else { 'off' }
   Check "M8v visual flags" $true "dressing=$dressingFlag, debris=$debrisFlag, display_grade=$gradeFlag, onboard_hud=on"
 
   # Home drift check: FAIL if take-off / hover point > 3 m from first-boot home (or origin)
