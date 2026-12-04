@@ -199,6 +199,9 @@ export function ProposalCard({
   const ttlLeft = Math.max(0, proposal.expires_wall - nowWallS);
   const isProposed = proposal.state === "proposed";
   const ttlZero = ttlLeft <= 0;
+  const isPendingActive = isProposed && !ttlZero;
+  const isUrgent = isPendingActive && ttlLeft <= 10;
+  const isExpiredState = proposal.state === "expired" || (isProposed && ttlZero);
   const buttonsDisabled = ttlZero || !operatorSignedIn || !policy;
 
   const badgeToneClass =
@@ -281,7 +284,15 @@ export function ProposalCard({
 
   return (
     <article
-      className="bg-surface-card border-2 border-primary rounded-card p-6 flex flex-col gap-4"
+      id="agent-proposal-card"
+      tabIndex={-1}
+      className={`bg-surface-card rounded-card p-6 flex flex-col gap-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${
+        isUrgent
+          ? "border-2 border-[#B42318] ring-2 ring-[#B42318]/40 animate-pulse"
+          : isPendingActive
+            ? "border-2 border-[#B54708] ring-2 ring-[#B54708]/30 animate-pulse"
+            : "border-2 border-primary"
+      }`}
       data-testid="agent-proposal-card"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -322,6 +333,32 @@ export function ProposalCard({
       </header>
 
       {draftingBanner}
+
+      {isPendingActive && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="proposal-decision-countdown"
+          className={`rounded-md px-3.5 py-2.5 border font-mono text-mono-sm font-semibold tabular-nums flex items-center justify-between gap-2 ${
+            isUrgent
+              ? "bg-status-critical-bg border-[#B42318] text-on-status-critical"
+              : "bg-status-warning-bg border-on-status-warning/50 text-on-status-warning"
+          }`}
+        >
+          <span>Decision required · expires in {Math.ceil(ttlLeft)} s</span>
+        </div>
+      )}
+
+      {isExpiredState && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="proposal-expired-notice"
+          className="rounded-md px-3.5 py-2.5 border border-on-status-critical/40 bg-status-critical-bg text-on-status-critical font-body text-body-sm font-medium"
+        >
+          Expired - no command sent (fail-safe)
+        </div>
+      )}
 
       {/* Proposed action & rationale */}
       <div className="bg-surface-inner border border-border rounded-md p-4 flex flex-col gap-2">

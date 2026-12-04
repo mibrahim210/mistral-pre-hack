@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Radio } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, Radio, ShieldAlert } from "lucide-react";
 import { API_BASE } from "@/lib/api";
-import { projectNedToPixel, resolvePillCollisions } from "@/lib/projection";
-import { DroneState, FrameMeta, TrailPoint } from "@/lib/types";
+import {
+  projectNedToPixel,
+  projectNedToPixelRaw,
+  resolvePillCollisions,
+  sampleCircleNed,
+  sampleSegmentNed,
+} from "@/lib/projection";
+import { DroneState, FrameMeta, Proposal, TrailPoint } from "@/lib/types";
 
 interface SimulatorViewportProps {
   droneMode: string;
@@ -12,6 +18,9 @@ interface SimulatorViewportProps {
   trail: TrailPoint[];
   alertActive: boolean;
   lastAlertReason: string | null;
+  pendingProposal?: Proposal | null;
+  nowWallS?: number;
+  onJumpToProposal?: () => void;
 }
 
 interface LoadedFrame {
@@ -129,11 +138,15 @@ export function SimulatorViewport({
   trail,
   alertActive,
   lastAlertReason,
+  pendingProposal = null,
+  nowWallS = 0,
+  onJumpToProposal,
 }: SimulatorViewportProps) {
   const isFake = droneMode === "fake" || Boolean(droneState?.simulated);
   const hasError = Boolean(droneState?.error);
   const [cameraFlagOn, setCameraFlagOn] = useState<boolean>(true);
-  const [viewMode, setViewMode] = useState<"3d" | "track">("3d");
+  const [viewMode, setViewMode] = useState<"overview" | "chase" | "track">("overview");
+  const lastCamModeRef = useRef<"overview" | "chase">("overview");
   const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [chaseFrame, setChaseFrame] = useState<LoadedFrame | null>(null);
   const [frontSrc, setFrontSrc] = useState<string | null>(null);
@@ -150,6 +163,14 @@ export function SimulatorViewport({
   }, []);
 
   const canUse3d = !isFake && cameraFlagOn;
+  const activeCameraName: "overview" | "chase" =
+    viewMode === "chase" ? "chase" : "overview";
+
+  useEffect(() => {
+    if (viewMode === "overview" || viewMode === "chase") {
+      lastCamModeRef.current = viewMode;
+    }
+  }, [viewMode]);
 
   const toggleLayer = (key: keyof OverlayLayers) => {
     setLayers((prev) => {
@@ -163,16 +184,17 @@ export function SimulatorViewport({
     });
   };
 
-  // Chase camera polling (500 ms when active, 10 s retry when unavailable)
+  // Main 3D camera polling (overview or chase, 500 ms when active, 10 s retry when unavailable)
   useEffect(() => {
     if (!canUse3d) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    failCountRef.current = 0;
 
-    const pollChase = async () => {
+    const pollMain = async () => {
       if (!active) return;
       try {
-        const res = await fetch(`${API_BASE}/drone/camera/chase/frame`, {
+        const res = await fetch(`${API_BASE}/drone/camera/${activeCameraName}/frame`, {
           cache: "no-store",
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -196,7 +218,7 @@ export function SimulatorViewport({
         failCountRef.current = 0;
         setChaseFrame({ src: url, meta });
         setCameraUnavailable((wasDown) => {
-          if (wasDown) setViewMode("3d");
+          if (wasDown) setViewMode(lastCamModeRef.current);
           return false;
         });
         if (prevUrl) URL.revokeObjectURL(prevUrl);
@@ -210,12 +232,12 @@ export function SimulatorViewport({
       } finally {
         if (active) {
           const delay = failCountRef.current >= 3 ? 10000 : 500;
-          timer = setTimeout(() => void pollChase(), delay);
+          timer = setTimeout(() => void pollMain(), delay);
         }
       }
     };
 
-    void pollChase();
+    void pollMain();
     return () => {
       active = false;
       if (timer) clearTimeout(timer);
@@ -224,11 +246,11 @@ export function SimulatorViewport({
         chaseUrlRef.current = null;
       }
     };
-  }, [canUse3d]);
+  }, [canUse3d, activeCameraName]);
 
   // Front onboard camera polling (1000 ms while in 3D view and camera available)
   useEffect(() => {
-    if (!canUse3d || viewMode !== "3d" || cameraUnavailable) return;
+    if (!canUse3d || viewMode === "track" || cameraUnavailable) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -288,13 +310,20 @@ export function SimulatorViewport({
       : chaseFrame?.meta.relative_alt_m ?? null;
   const altLabel = altValue !== null ? `${altValue.toFixed(1)} m` : "—";
 
-  const show3d = canUse3d && viewMode === "3d";
+  const show3d = canUse3d && viewMode !== "track";
   const disturbanceActive = Boolean(
     (show3d && chaseFrame?.meta.disturbance_active) ||
       droneState?.disturbance_active
   );
+  const pendingTtlLeft =
+    pendingProposal && pendingProposal.state === "proposed"
+      ? Math.max(0, pendingProposal.expires_wall - nowWallS)
+      : 0;
+  const showDecisionBanner = Boolean(
+    pendingProposal && pendingProposal.state === "proposed" && pendingTtlLeft > 0
+  );
 
-  // Project 3D points from the currently displayed frame's meta
+  // Project 3D points, corridor line, EW zone ellipse, and true-path polyline from the displayed frame's meta
   const projected = useMemo(() => {
     if (!chaseFrame) return null;
     const m = chaseFrame.meta;
@@ -307,16 +336,74 @@ export function SimulatorViewport({
     };
     const pTrue = projectNedToPixel(m.points.true, cam);
     const pRep = projectNedToPixel(m.points.reported, cam);
-    const ewAbove: [number, number, number] | null = m.points.ew_center
-      ? [m.points.ew_center[0], m.points.ew_center[1], m.points.ew_center[2] - 15]
+
+    const corridorA = m.points.corridor_a ?? droneState?.scene?.corridor_a ?? null;
+    const corridorB = m.points.corridor_b ?? droneState?.scene?.corridor_b ?? null;
+    const corridorPolyline =
+      corridorA && corridorB
+        ? sampleSegmentNed(corridorA, corridorB, 32)
+            .map((pt) => projectNedToPixelRaw(pt, cam))
+            .filter((p): p is NonNullable<typeof p> => p !== null)
+        : [];
+    const pCorridor =
+      projectNedToPixel(corridorB, cam) ??
+      (corridorPolyline.length > 0
+        ? corridorPolyline.find(
+            (p) => p.u >= 20 && p.u <= m.width - 20 && p.v >= 20 && p.v <= m.height - 20
+          ) ?? null
+        : null);
+
+    const ewCenter = m.points.ew_center ?? droneState?.scene?.ew_center ?? null;
+    const ewRadius = m.points.ew_radius_m ?? droneState?.scene?.ew_radius_m ?? 25.0;
+    const ewCirclePts =
+      ewCenter && ewRadius
+        ? sampleCircleNed(ewCenter, ewRadius, 64)
+            .map((pt) => projectNedToPixelRaw(pt, cam))
+            .filter((p): p is NonNullable<typeof p> => p !== null)
+        : [];
+    const ewTopAnchor =
+      ewCirclePts.length > 0
+        ? ewCirclePts.reduce((best, p) => (p.v < best.v ? p : best), ewCirclePts[0])
+        : null;
+    const ewAbove: [number, number, number] | null = ewCenter
+      ? [ewCenter[0], ewCenter[1], ewCenter[2] - 15]
       : null;
-    const pEw = m.disturbance_active ? projectNedToPixel(ewAbove, cam) : null;
-    const pCorridor = projectNedToPixel(m.points.corridor_b, cam);
+    const pEw =
+      m.disturbance_active || ewCenter
+        ? projectNedToPixel(ewAbove, cam) ??
+          (ewTopAnchor &&
+          ewTopAnchor.u >= 0 &&
+          ewTopAnchor.u <= m.width &&
+          ewTopAnchor.v >= 0 &&
+          ewTopAnchor.v <= m.height
+            ? ewTopAnchor
+            : null)
+        : null;
+
+    // True-path polyline accumulated from /drone/state trail (max ~300 points, reset on new run)
+    const rawPathPts: Array<[number, number, number]> = trail.map((t) => t.true_ned);
+    if (m.points.true) {
+      rawPathPts.push(m.points.true);
+    }
+    const truePathPolyline = rawPathPts
+      .map((pt) => projectNedToPixelRaw(pt, cam))
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+
     const closeTogether = Boolean(
       pTrue && pRep && Math.hypot(pTrue.u - pRep.u, pTrue.v - pRep.v) < 12
     );
-    return { pTrue, pRep, pEw, pCorridor, closeTogether, meta: m };
-  }, [chaseFrame]);
+    return {
+      pTrue,
+      pRep,
+      pEw,
+      pCorridor,
+      corridorPolyline,
+      ewCirclePts,
+      truePathPolyline,
+      closeTogether,
+      meta: m,
+    };
+  }, [chaseFrame, droneState?.scene, trail]);
 
   // Resolve 3D overlay pill positions so bounding boxes never intersect
   const overlayPills = useMemo(() => {
@@ -609,16 +696,29 @@ export function SimulatorViewport({
             >
               <button
                 type="button"
-                aria-pressed={viewMode === "3d"}
-                data-testid="btn-view-3d"
-                onClick={() => setViewMode("3d")}
+                aria-pressed={viewMode === "overview"}
+                data-testid="btn-view-overview"
+                onClick={() => setViewMode("overview")}
                 className={`px-3 py-1 font-label text-label-md transition-colors ${
-                  viewMode === "3d"
+                  viewMode === "overview"
                     ? "bg-primary text-on-primary"
                     : "bg-surface-card text-deep-ink hover:bg-surface-inner"
                 }`}
               >
-                3D view
+                Overview
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "chase"}
+                data-testid="btn-view-chase"
+                onClick={() => setViewMode("chase")}
+                className={`px-3 py-1 font-label text-label-md transition-colors ${
+                  viewMode === "chase"
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-card text-deep-ink hover:bg-surface-inner"
+                }`}
+              >
+                Chase
               </button>
               <button
                 type="button"
@@ -678,6 +778,70 @@ export function SimulatorViewport({
                 data-testid="camera-overlay-svg"
                 aria-label="Projected tactical overlay pinned to live AirSim camera coordinates"
               >
+                <defs>
+                  <clipPath id="viewport-frame-clip">
+                    <rect x={0} y={0} width={projected.meta.width} height={projected.meta.height} />
+                  </clipPath>
+                </defs>
+
+                <g clipPath="url(#viewport-frame-clip)">
+                  {/* Corridor: long green line with white center dashes */}
+                  {layers.corridor && projected.corridorPolyline.length >= 2 && (
+                    <g data-testid="overlay-corridor">
+                      <polyline
+                        points={projected.corridorPolyline
+                          .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
+                          .join(" ")}
+                        fill="none"
+                        stroke="#067647"
+                        strokeWidth={6}
+                        strokeOpacity={0.85}
+                        strokeLinecap="round"
+                      />
+                      <polyline
+                        points={projected.corridorPolyline
+                          .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
+                          .join(" ")}
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth={1.8}
+                        strokeDasharray="10 8"
+                        strokeOpacity={0.95}
+                      />
+                    </g>
+                  )}
+
+                  {/* EW zone: dashed red circle projected onto ground plane */}
+                  {layers.ew && projected.ewCirclePts.length >= 3 && (
+                    <g data-testid="overlay-ew-circle">
+                      <polygon
+                        points={projected.ewCirclePts
+                          .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
+                          .join(" ")}
+                        fill={disturbanceActive ? "rgba(180,35,24,0.14)" : "rgba(180,35,24,0.05)"}
+                        stroke="#B42318"
+                        strokeWidth={disturbanceActive ? 2.6 : 1.8}
+                        strokeDasharray="8 6"
+                      />
+                    </g>
+                  )}
+
+                  {/* True path: red polyline of accumulated true drone positions */}
+                  {layers.truePath && projected.truePathPolyline.length >= 2 && (
+                    <polyline
+                      data-testid="overlay-true-path"
+                      points={projected.truePathPolyline
+                        .map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`)
+                        .join(" ")}
+                      fill="none"
+                      stroke="#D92D20"
+                      strokeWidth={2.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </g>
+
                 {/* Dashed connector when separated >= 12 px */}
                 {layers.truePath &&
                   layers.reported &&
@@ -716,13 +880,13 @@ export function SimulatorViewport({
                   ) : null
                 )}
 
-                {/* Red dot: true position */}
+                {/* Drone: hollow reticle ring at true position (never covers drone) + DRONE label */}
                 {layers.truePath && projected.pTrue && (
                   <g
                     data-testid="dot-true"
                     tabIndex={0}
                     role="button"
-                    aria-label="True position marker"
+                    aria-label="True position reticle"
                     className="cursor-pointer focus:outline-none"
                     style={{
                       transform: `translate(${projected.pTrue.u.toFixed(1)}px, ${projected.pTrue.v.toFixed(1)}px)`,
@@ -733,14 +897,26 @@ export function SimulatorViewport({
                     onFocus={() => setActiveDot("true")}
                     onBlur={() => setActiveDot(null)}
                   >
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={8}
-                      fill="#B42318"
-                      stroke="#FFFFFF"
-                      strokeWidth={2}
-                    />
+                    <circle cx={0} cy={0} r={10} fill="none" stroke="#FFFFFF" strokeWidth={2.5} />
+                    <circle cx={0} cy={0} r={7.5} fill="none" stroke="#B42318" strokeWidth={2} />
+                    <line x1={-13} y1={0} x2={-9} y2={0} stroke="#FFFFFF" strokeWidth={1.5} />
+                    <line x1={9} y1={0} x2={13} y2={0} stroke="#FFFFFF" strokeWidth={1.5} />
+                    <line x1={0} y1={-13} x2={0} y2={-9} stroke="#FFFFFF" strokeWidth={1.5} />
+                    <line x1={0} y1={9} x2={0} y2={13} stroke="#FFFFFF" strokeWidth={1.5} />
+                    <text
+                      x={13}
+                      y={-10}
+                      fill="#FFFFFF"
+                      stroke="#14213D"
+                      strokeWidth={2.5}
+                      paintOrder="stroke"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="10"
+                      fontWeight="700"
+                      data-testid="drone-reticle-label"
+                    >
+                      DRONE
+                    </text>
                   </g>
                 )}
 
@@ -1008,7 +1184,11 @@ export function SimulatorViewport({
         )}
 
         {/* Top-left Status Badges */}
-        <div className="absolute top-4 left-4 flex flex-wrap gap-2 pointer-events-none">
+        <div
+          className={`absolute left-4 flex flex-wrap gap-2 pointer-events-none ${
+            showDecisionBanner ? "top-14" : "top-4"
+          }`}
+        >
           {alertActive && (
             <span
               role="status"
@@ -1032,6 +1212,38 @@ export function SimulatorViewport({
             </span>
           )}
         </div>
+
+        {/* Decision-Required Banner over viewport (scrolls/focuses ProposalCard; NEVER approves) */}
+        {showDecisionBanner && pendingProposal && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            data-testid="viewport-decision-banner"
+            className={`absolute top-2 left-2 right-2 z-30 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-md border shadow-md font-label text-label-md ${
+              pendingTtlLeft <= 10
+                ? "bg-[#B42318] text-white border-white/60 animate-pulse"
+                : "bg-[#B54708] text-white border-white/40"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="font-mono text-mono-sm font-semibold tabular-nums">
+                DECISION REQUIRED: {pendingProposal.action} · {Math.ceil(pendingTtlLeft)} s
+              </span>
+            </div>
+            {onJumpToProposal && (
+              <button
+                type="button"
+                data-testid="btn-jump-proposal"
+                onClick={onJumpToProposal}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white text-[#14213D] font-label text-label-md hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <span>Review proposal</span>
+                <ArrowDownRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Interactive dot tooltip */}
         {tooltipData && (

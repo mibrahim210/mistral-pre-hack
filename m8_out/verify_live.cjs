@@ -74,7 +74,7 @@ async function api(endpoint, data, bridge = false) {
     run = await api('/runs', { scenario_id: '2.1.2', speed: 1, start: scenario.data_start });
     save(label, 'run.json', run);
     console.log('Started', label, run.run_id);
-    let decision, drift, drafting = false, draftingShot, stateFailures = 0;
+    let decision, drift, drafting = false, draftingShot, drift30Shot = false, stateFailures = 0;
     const deadline = Date.now() + 650000;
     while (Date.now() < deadline) {
       try {
@@ -121,6 +121,10 @@ async function api(endpoint, data, bridge = false) {
       }
       const started = events.find(e => e.event === 'disturbance_started');
       if (started && !drift) { drift = started; save(label, 'drift.json', drift); console.log('Drift', label, drift.wall_ts); }
+      if (drift && !drift30Shot && Date.now() - Date.parse(drift.wall_ts + 'Z') >= 30000) {
+        drift30Shot = true;
+        if (page) await page.screenshot({ path: path.join(out, `overview-drift30-${label}.png`), timeout: 5000 }).catch(() => undefined);
+      }
       if (drift && Date.now() - Date.parse(drift.wall_ts + 'Z') >= 63000) break;
       await wait(400);
     }

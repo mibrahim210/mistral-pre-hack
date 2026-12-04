@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User } from "lucide-react";
+import { User, Volume2, VolumeX } from "lucide-react";
+import { loadChimeEnabled, saveChimeEnabled } from "@/lib/chime";
 
 const TABS = [
   { href: "/", label: "Mission Control" },
@@ -19,6 +21,19 @@ export interface ShellProps {
 
 export function Shell({ wsConnected = false, operatorName = null, children }: ShellProps) {
   const pathname = usePathname();
+  const [chimeOn, setChimeOn] = useState(true);
+
+  useEffect(() => {
+    setChimeOn(loadChimeEnabled());
+  }, []);
+
+  const toggleChime = () => {
+    setChimeOn((prev) => {
+      const next = !prev;
+      saveChimeEnabled(next);
+      return next;
+    });
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface font-body antialiased">
@@ -63,6 +78,23 @@ export function Shell({ wsConnected = false, operatorName = null, children }: Sh
                 />
                 <span>{wsConnected ? "Live" : "Offline"}</span>
               </span>
+
+              <button
+                type="button"
+                onClick={toggleChime}
+                aria-pressed={chimeOn}
+                aria-label={chimeOn ? "Proposal alert chime on" : "Proposal alert chime muted"}
+                data-testid="btn-chime-toggle"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-full bg-white/5 border border-white/10 font-mono text-mono-sm text-on-header-muted hover:text-on-header focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring transition-colors"
+                title={chimeOn ? "Chime ON (click to mute)" : "Chime OFF (click to enable)"}
+              >
+                {chimeOn ? (
+                  <Volume2 className="w-3.5 h-3.5 text-[#8DB4FF]" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{chimeOn ? "Chime" : "Muted"}</span>
+              </button>
 
               <Link
                 href="/system"

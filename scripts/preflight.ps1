@@ -96,12 +96,33 @@ try {
   $flags = $state.stability_flags
   $flagsOk = ($null -ne $flags) -and ($flags.traces -eq $expectedTraces) -and ($flags.serialize -eq $expectedSerialize)
   Check "Stability flags active" $flagsOk "traces=$($flags.traces), serialize=$($flags.serialize); expected=$expectedTraces/$expectedSerialize"
+
+  # Home drift check: FAIL if take-off / hover point > 3 m from first-boot home (or origin)
+  $homeRef = if ($state.scene -and $state.scene.first_boot_home_ned -and $state.scene.first_boot_home_ned.Count -ge 2) {
+    $state.scene.first_boot_home_ned
+  } else { @(0.0, 0.0, 0.0) }
+  $curPos = if ($state.scene -and $state.scene.hover_ned -and $state.scene.hover_ned.Count -ge 2) {
+    $state.scene.hover_ned
+  } elseif ($hasTruth) { $state.true_ned } else { $null }
+  if ($null -ne $curPos) {
+    $driftM = [math]::Sqrt([math]::Pow([double]$curPos[0] - [double]$homeRef[0], 2) + [math]::Pow([double]$curPos[1] - [double]$homeRef[1], 2))
+    $driftOk = $driftM -le 3.0
+    $driftDetail = if ($driftOk) { "{0:N2} m from first-boot home" -f $driftM } else { "{0:N2} m > 3.0 m - restart simulator to reset origin" -f $driftM }
+    Check "Home drift (<=3 m from first-boot home)" $driftOk $driftDetail
+  } else {
+    Check "Home drift (<=3 m from first-boot home)" $false "position unavailable"
+  }
 } catch {
   Check "Bridge /state" $false "unreachable or rejected"
 }
 
-# 6. Chase + front camera frame fetch OK
-foreach ($cam in @(@{ name='chase'; url='http://localhost:8000/drone/camera/chase/frame' }, @{ name='front'; url='http://localhost:8000/drone/camera/front' })) {
+# 6. Overview, chase, and front camera frame fetch OK + Scene visibility check on overview
+$overviewBytes = $null
+foreach ($cam in @(
+  @{ name='overview'; url='http://127.0.0.1:8000/drone/camera/overview/frame' },
+  @{ name='chase';    url='http://127.0.0.1:8000/drone/camera/chase/frame' },
+  @{ name='front';    url='http://127.0.0.1:8000/drone/camera/front' }
+)) {
   $camOk = $false
   $camDetail = ''
   try {
@@ -110,6 +131,7 @@ foreach ($cam in @(@{ name='chase'; url='http://localhost:8000/drone/camera/chas
     if ($resp.StatusCode -eq 200 -and $bytes.Length -gt 8 -and $bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50) {
       $camOk = $true
       $camDetail = "$($bytes.Length) B PNG"
+      if ($cam.name -eq 'overview') { $overviewBytes = $bytes }
     } else {
       $camDetail = "HTTP $($resp.StatusCode), $($bytes.Length) B"
     }
@@ -117,6 +139,44 @@ foreach ($cam in @(@{ name='chase'; url='http://localhost:8000/drone/camera/chas
     $camDetail = "fetch failed"
   }
   Check "Camera fetch: $($cam.name)" $camOk $camDetail
+}
+
+# Scene visible check on overview frame (mean luminance in [40, 210] and contrast std >= 12)
+if ($null -ne $overviewBytes) {
+  try {
+    $tmpPng = Join-Path $root 'm8_out\preflight-overview.png'
+    [System.IO.File]::WriteAllBytes($tmpPng, $overviewBytes)
+    $pyExe = Join-Path $root '.venv-airsim\Scripts\python.exe'
+    $visJson = & $pyExe -c "import sys,struct,zlib,math,json,pathlib; png=pathlib.Path(sys.argv[1]).read_bytes(); w,h,bit,ct=struct.unpack('>IIBB',png[16:26]); pos=8; idat=b'';
+while pos<len(png):
+ ln=struct.unpack('>I',png[pos:pos+4])[0]; tag=png[pos+4:pos+8]
+ if tag==b'IDAT': idat+=png[pos+8:pos+8+ln]
+ pos+=12+ln
+raw=zlib.decompress(idat); bpp={0:1,2:3,6:4}.get(ct,3); st=w*bpp; prev=bytearray(st); vals=[]
+for y in range(h):
+ ft=raw[y*(st+1)]; row=bytearray(raw[y*(st+1)+1:(y+1)*(st+1)])
+ if ft==1:
+  for i in range(bpp,st): row[i]=(row[i]+row[i-bpp])&255
+ elif ft==2:
+  for i in range(st): row[i]=(row[i]+prev[i])&255
+ elif ft==3:
+  for i in range(st): row[i]=(row[i]+(((row[i-bpp] if i>=bpp else 0)+prev[i])>>1))&255
+ elif ft==4:
+  for i in range(st):
+   a=row[i-bpp] if i>=bpp else 0; b=prev[i]; c=prev[i-bpp] if i>=bpp else 0; p=a+b-c; pa,pb,pc=abs(p-a),abs(p-b),abs(p-c); pr=a if pa<=pb and pa<=pc else (b if pb<=pc else c); row[i]=(row[i]+pr)&255
+ prev=row
+ if y%8==0:
+  for x in range(0,w,8):
+   o=x*bpp; vals.append(0.299*row[o]+0.587*row[o+1]+0.114*row[o+2] if bpp>=3 else row[o])
+m=sum(vals)/len(vals); s=math.sqrt(sum((v-m)**2 for v in vals)/len(vals)); print(json.dumps({'mean':round(m,1),'std':round(s,1)}))" $tmpPng
+    $vis = $visJson | ConvertFrom-Json
+    $visOk = ($vis.mean -ge 40.0 -and $vis.mean -le 210.0 -and $vis.std -ge 12.0)
+    Check "Scene visible (overview luminance/contrast)" $visOk "luma_mean=$($vis.mean), luma_std=$($vis.std) (target mean 40..210, std >=12)"
+  } catch {
+    Check "Scene visible (overview luminance/contrast)" $false "analysis failed"
+  }
+} else {
+  Check "Scene visible (overview luminance/contrast)" $false "no overview frame"
 }
 
 # 7. Current CPU headroom (2 s average)

@@ -77,6 +77,66 @@ export function projectNedToPixel(
   return { u, v, depth_m: vx };
 }
 
+/**
+ * Project a world NED point without clipping to viewport bounds (still rejects points behind camera).
+ * Useful for drawing polylines/circles clipped cleanly by an SVG <clipPath>.
+ */
+export function projectNedToPixelRaw(
+  point: Vec3 | null | undefined,
+  cam: CameraProjectionParams
+): ProjectedPixel | null {
+  if (!point || point.length !== 3) return null;
+  if (!point.every(Number.isFinite)) return null;
+  if (cam.width <= 0 || cam.height <= 0 || cam.fov_deg <= 0 || cam.fov_deg >= 180) {
+    return null;
+  }
+  const dp: Vec3 = [
+    point[0] - cam.position[0],
+    point[1] - cam.position[1],
+    point[2] - cam.position[2],
+  ];
+  const [vx, vy, vz] = rotateWorldToCamera(dp, cam.orientation);
+  if (vx <= 0.5) return null;
+  const halfFovRad = ((cam.fov_deg * Math.PI) / 180) / 2;
+  const fx = (cam.width / 2) / Math.tan(halfFovRad);
+  const u = cam.width / 2 + (fx * vy) / vx;
+  const v = cam.height / 2 + (fx * vz) / vx;
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+  return { u, v, depth_m: vx };
+}
+
+/** Sample N ground-plane circle points around an NED center. */
+export function sampleCircleNed(
+  center: Vec3,
+  radiusM: number,
+  segments = 64
+): Vec3[] {
+  const pts: Vec3[] = [];
+  for (let i = 0; i <= segments; i += 1) {
+    const ang = (2 * Math.PI * i) / segments;
+    pts.push([
+      center[0] + radiusM * Math.cos(ang),
+      center[1] + radiusM * Math.sin(ang),
+      center[2],
+    ]);
+  }
+  return pts;
+}
+
+/** Sample intermediate points along a 3D segment so near-plane clipping preserves visible portion. */
+export function sampleSegmentNed(a: Vec3, b: Vec3, steps = 32): Vec3[] {
+  const pts: Vec3[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    pts.push([
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ]);
+  }
+  return pts;
+}
+
 export interface PillPlacementInput {
   id: string;
   x: number;

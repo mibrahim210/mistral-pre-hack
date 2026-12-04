@@ -120,7 +120,7 @@ async function mockBridgeBase(page: import("@playwright/test").Page) {
 test("3D camera swaps without blanking, pins pills at projected pixels, toggles layers, and shows tooltip", async ({ page }) => {
   await mockBridgeBase(page);
   let frameCount = 0;
-  await page.route(`${API}/drone/camera/chase/frame`, (route) => {
+  await page.route(`${API}/drone/camera/{overview,chase}/frame`, (route) => {
     frameCount += 1;
     route.fulfill({
       status: 200,
@@ -242,7 +242,8 @@ test("flag off preserves old Track-only behaviour with zero camera requests", as
 
   await page.goto("/");
   await expect(page.getByTestId("simulator-viewport-card")).toBeVisible();
-  await expect(page.getByTestId("btn-view-3d")).toHaveCount(0);
+  await expect(page.getByTestId("btn-view-overview")).toHaveCount(0);
+  await expect(page.getByTestId("btn-view-chase")).toHaveCount(0);
   await page.waitForTimeout(800);
   expect(camCalls).toBe(0);
 });

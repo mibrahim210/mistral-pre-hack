@@ -154,6 +154,14 @@ export interface DroneState {
   true_ned?: [number, number, number] | null;
   reported_ned?: [number, number, number] | null;
   separation_m?: number | null;
+  scene?: {
+    corridor_a?: [number, number, number] | null;
+    corridor_b?: [number, number, number] | null;
+    ew_center?: [number, number, number] | null;
+    ew_radius_m?: number | null;
+    hover_ned?: [number, number, number] | null;
+    first_boot_home_ned?: [number, number, number] | null;
+  } | null;
   simulated?: boolean;
   error?: string;
 }

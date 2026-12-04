@@ -55,14 +55,28 @@ if (-not $disarmed) {
   exit 1
 }
 
-# 4. Bridge /prepare
+# 4. Check home drift before preparing; auto-restart simulator if > 3 m from first-boot home
+$stPost = Invoke-RestMethod -Uri "http://127.0.0.1:8700/state" -Headers @{ 'X-Bridge-Token' = $bridgeToken } -TimeoutSec 5
+$homeRef = if ($stPost.scene -and $stPost.scene.first_boot_home_ned -and $stPost.scene.first_boot_home_ned.Count -ge 2) {
+  $stPost.scene.first_boot_home_ned
+} else { @(0.0, 0.0, 0.0) }
+if ($stPost.true_ned -and $stPost.true_ned.Count -ge 2) {
+  $driftM = [math]::Sqrt([math]::Pow([double]$stPost.true_ned[0] - [double]$homeRef[0], 2) + [math]::Pow([double]$stPost.true_ned[1] - [double]$homeRef[1], 2))
+  if ($driftM -gt 3.0) {
+    Write-Output ("Home drift detected ({0:N2} m > 3.0 m). Calling restart-sim.ps1 to reset origin..." -f $driftM)
+    & (Join-Path $PSScriptRoot 'restart-sim.ps1')
+    exit $LASTEXITCODE
+  }
+}
+
+# 5. Bridge /prepare
 Write-Output "Step 4: Calling bridge /prepare (takeoff to 20 m LOITER)..."
 $prepResp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8700/prepare" -Headers @{
   'X-Bridge-Token' = $bridgeToken
 } -TimeoutSec 120
 Write-Output ("Prepare result: ok={0}, mode={1}, alt={2:N2} m" -f $prepResp.ok, $prepResp.state.mode, $prepResp.state.relative_alt_m)
 
-# 5. Rerun preflight
+# 6. Rerun preflight
 Write-Output "Step 5: Running preflight..."
 & (Join-Path $PSScriptRoot 'preflight.ps1')
 exit $LASTEXITCODE

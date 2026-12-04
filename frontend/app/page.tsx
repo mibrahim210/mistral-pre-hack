@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, PlayCircle, Square } from "lucide-react";
 import { apiJson } from "@/lib/api";
+import { playProposalChime } from "@/lib/chime";
 import {
   formatIsoUtc,
   formatUtcDateTime,
@@ -138,6 +139,52 @@ export default function MissionControlPage() {
       (modalSnapshot.current ? { ...modalSnapshot.current, state: "unavailable" } : null)
     : null;
   const nowWallS = (nowWallMs ?? 0) / 1000;
+  const lastChimedIdRef = useRef<string | null>(null);
+  const pendingProposalActive = Boolean(
+    latestProposal &&
+      latestProposal.state === "proposed" &&
+      latestProposal.expires_wall - nowWallS > 0
+  );
+
+  // Chime once on each newly arrived pending proposal
+  useEffect(() => {
+    if (
+      pendingProposalActive &&
+      latestProposal &&
+      lastChimedIdRef.current !== latestProposal.id
+    ) {
+      lastChimedIdRef.current = latestProposal.id;
+      playProposalChime();
+    }
+  }, [pendingProposalActive, latestProposal]);
+
+  // Flash browser tab title while a proposal is pending
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const baseTitle = "SIEVAXIS Forewarn";
+    if (!pendingProposalActive) {
+      document.title = baseTitle;
+      return;
+    }
+    let showAlert = true;
+    document.title = "(!) Decision required";
+    const id = setInterval(() => {
+      showAlert = !showAlert;
+      document.title = showAlert ? "(!) Decision required" : baseTitle;
+    }, 1000);
+    return () => {
+      clearInterval(id);
+      document.title = baseTitle;
+    };
+  }, [pendingProposalActive]);
+
+  const handleJumpToProposal = () => {
+    const el = document.getElementById("agent-proposal-card");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus({ preventScroll: true });
+    }
+  };
 
   // KPI calculations
   const latestObs = run?.latest_obs ?? (telemetry.length > 0 ? telemetry[telemetry.length - 1] : null);
@@ -378,6 +425,9 @@ export default function MissionControlPage() {
               trail={trail}
               alertActive={Boolean(run?.alert_active)}
               lastAlertReason={lastAlertReason}
+              pendingProposal={latestProposal}
+              nowWallS={nowWallS}
+              onJumpToProposal={handleJumpToProposal}
             />
 
             <TacticalMapCard
