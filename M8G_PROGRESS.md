@@ -18,3 +18,9 @@ Timebox: 1.5 h (started 2026-12-04 18:50 Europe/Paris, deadline 20:20 Paris). Ba
 - Root cause: `db.py` guards one shared `clickhouse_connect` client with a global `RLock`, and `engine.py` (`_loop`, `_forecast_step`, `_propose`) + `main.py` (`_expiry_loop`) called `db.insert`/`db.query`/`db.log_event` synchronously on the asyncio event loop.
 - Fix: dedicated single-worker `ThreadPoolExecutor(max_workers=1, thread_name_prefix="timestral")` for `forecast` in `engine.py`, `asyncio.to_thread(...)` for all ClickHouse calls in async coroutines (`engine.py` + `main.py`), and a 100 ms asyncio `_loop_watchdog()` in `main.py` logging any loop gap `> 500 ms`.
 - Unit test: `backend/tests/test_m8g_event_loop.py` verifies a 100 ms ticker has no gap `> 300 ms` during slow forecast + slow DB I/O. Full backend suite: **75/75 passed** (`5.97 s`).
+- Live check (`run-20261204T180545-bcab`): camera proxy failure rate dropped from `45.1%` (`93/206`) / `35.5%` (`83/234`) to **`23.8%`** (`54/227`); `_loop_watchdog` logged `6` gaps `> 2 s` and `5` gaps `> 5 s` (max `42.25 s`), forecast median `1674.4 ms` (`n=29`). Remaining multi-second stalls come from single-laptop ~90–96% CPU contention across AirSim + SITL + Chromium + Docker Desktop WSL2.
+
+## Part 4 & 5 — Docs, Slide Numbers, Regressions, Report, Re-Freeze (DONE)
+- Updated `SLIDE_NUMBERS.md` with honest framing sentence, Part 2 drift explanation, and Part 3 before/after.
+- Fixed stale `DEMO_RUNBOOK.md` lines (`backend: 3.0`, post-M8L `n=12` latency, Part 2/3 notes).
+- Wrote `M8G_REPORT.md`, ran regressions (bridge 27/27, backend 75/75, Playwright 12/12), moved tag `demo-freeze`, and left fresh stack `READY FOR OPERATOR`.
