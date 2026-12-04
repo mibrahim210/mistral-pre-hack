@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from . import db, drone
-from .agent import decide
+from .agent import decide_with_meta
 from .alerts import AlertMonitor
 from .bus import bus
 from .config import get_settings
@@ -49,6 +49,9 @@ class Run:
     forecasts_made: int = 0
     forecasts_skipped: int = 0
     started_wall: float = field(default_factory=time.time)
+    _draft_task: asyncio.Task | None = None
+    _draft_cutoff: datetime | None = None
+    _draft_episode: int = 0
 
     def summary(self) -> dict:
         m = self.monitor
@@ -113,6 +116,9 @@ class Engine:
             except asyncio.CancelledError:
                 pass
         if run and run.status == "running":
+            if run._draft_task and not run._draft_task.done():
+                run._draft_task.cancel()
+            run._draft_task = None
             run.status = reason
             for pid in self.store.expire_run(run.run_id):
                 db.log_event(run.run_id, pid, "expired", "system", {"why": "run ended"})
@@ -207,8 +213,23 @@ class Engine:
                    "q90": q[0.9].tolist()}
             run.latest_forecast = {k: v for k, v in rec.items() if k not in ("targets", "q10", "q50", "q90")}
             bus.publish("forecast", rec)
-            for ev in run.monitor.on_forecast(cutoff, rec["q10_min"]):
+            was_active = run.monitor.active
+            breach = rec["q10_min"] < self.s.review_threshold_dbhz
+            events = run.monitor.on_forecast(cutoff, rec["q10_min"])
+            for ev in events:
                 self._on_alert_event(run, ev)
+            early_on = bool(
+                getattr(
+                    self.s,
+                    "early_draft_enabled",
+                    str(getattr(self.s, "agent_early_draft", "off")).strip().lower() not in ("off", "0", "false", "no"),
+                )
+            )
+            if early_on and not was_active and not run.monitor.active:
+                if breach and run._draft_task is None:
+                    self._start_early_draft(run, cutoff)
+                elif not breach and run._draft_task is not None:
+                    self._discard_early_draft(run, reason="next_forecast_did_not_confirm")
         except Exception:
             log.exception("forecast step failed")
         finally:
@@ -237,10 +258,54 @@ class Engine:
                 "baseline": {"cn0": m.baseline_cn0, "sats": m.baseline_sats},
                 "capture_suspected": m.capture, "threshold_dbhz": self.s.review_threshold_dbhz}
 
+    def _start_early_draft(self, run: Run, cutoff: datetime):
+        next_ep = (run.monitor.episode if run.monitor else 0) + 1
+        draft_ev = {"kind": "pre_alert_draft", "reason": "forecast", "episode": next_ep, "ts": cutoff}
+        draft_evidence = self._evidence(run, draft_ev)
+        run._draft_cutoff = cutoff
+        run._draft_episode = next_ep
+        run._draft_task = asyncio.create_task(
+            asyncio.to_thread(self._propose_traced, run.run_id, draft_evidence)
+        )
+
+    def _discard_early_draft(self, run: Run, reason: str):
+        task = run._draft_task
+        draft_cutoff = run._draft_cutoff
+        run._draft_task = None
+        run._draft_cutoff = None
+        run._draft_episode = 0
+        if task and not task.done():
+            task.cancel()
+        self._record_draft_discarded(run.run_id, run.scenario_id, draft_cutoff, reason)
+
+    @observe(name="draft_discarded")
+    def _record_draft_discarded(self, run_id: str, scenario_id: str, draft_cutoff: datetime | None, reason: str):
+        langfuse.update_current_span(
+            output={"discarded": True, "reason": reason},
+            metadata={"run_id": run_id, "scenario_id": scenario_id,
+                      "draft_cutoff": draft_cutoff.isoformat() if draft_cutoff else None},
+        )
+
     async def _propose(self, run: Run, ev: dict):
         evidence = self._evidence(run, ev)
-        result = await asyncio.to_thread(self._propose_traced, run.run_id, evidence)
-        decision, error, trace_id = result
+        early_draft_used = False
+        draft_task = getattr(run, "_draft_task", None)
+        draft_ep = getattr(run, "_draft_episode", 0)
+        draft_cutoff = getattr(run, "_draft_cutoff", None)
+        if draft_task is not None and ev.get("reason") == "forecast" and draft_ep == ev.get("episode"):
+            run._draft_task = None
+            run._draft_cutoff = None
+            run._draft_episode = 0
+            early_draft_used = True
+            evidence["early_draft_used"] = True
+            if draft_cutoff is not None:
+                evidence["early_draft_cutoff"] = draft_cutoff
+            result = await draft_task
+        else:
+            if draft_task is not None:
+                self._discard_early_draft(run, reason="superseded_by_other_trigger")
+            result = await asyncio.to_thread(self._propose_traced, run.run_id, evidence)
+        decision, error, trace_id, meta = result
         if self.run is not run or run.status != "running":
             return
         if decision is None:
@@ -256,7 +321,12 @@ class Engine:
                               rationale=decision.rationale, suggested_type=decision.suggested_type,
                               type_confidence=decision.type_confidence, trace_id=trace_id)
         db.log_event(run.run_id, p["id"], "proposed", "agent",
-                     {"action": p["action"], "suggested_type": p["suggested_type"]},
+                     {"action": p["action"], "suggested_type": p["suggested_type"],
+                      "early_draft_used": early_draft_used,
+                      "hedge_fired": bool(meta.get("hedge_fired")),
+                      "hedge_winner": meta.get("winner"),
+                      "prompt_tokens": meta.get("prompt_tokens"),
+                      "output_tokens": meta.get("output_tokens")},
                      recorded_ts=evidence["evidence_cutoff"], trace_id=trace_id)
         bus.publish("proposal", p)
 
@@ -265,5 +335,5 @@ class Engine:
         langfuse.update_current_trace(session_id=run_id, tags=["forewarn", evidence["trigger"]],
                                       metadata={"scenario_id": evidence["scenario_id"]})
         trace_id = langfuse.get_current_trace_id() or ""
-        decision, error = decide(evidence, self.s.agent_mode)
-        return decision, error, trace_id
+        decision, error, meta = decide_with_meta(evidence, self.s.agent_mode)
+        return decision, error, trace_id, meta

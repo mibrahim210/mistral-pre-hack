@@ -150,3 +150,129 @@ def test_step3_hedge_both_fail_returns_error(monkeypatch):
     assert dec is None and err is not None and "agent call failed" in err
     assert meta["hedge_fired"] is True and meta["winner"] is None
     assert calls[0] == 2
+
+
+def _make_engine_for_draft(monkeypatch, delay_s=0.0):
+    created = []
+    events = []
+    discarded = []
+    bus_msgs = []
+    dec = agent.Decision.model_validate_json(VALID_JSON)
+
+    class FakeStore:
+        def create(self, **kw):
+            p = {"id": f"prop-{len(created)+1}", **kw}
+            created.append(p)
+            return p
+
+    engine = eng.Engine(FakeStore())
+    engine.s = SimpleNamespace(
+        agent_mode="mistral",
+        review_threshold_dbhz=22.0,
+        proposal_ttl_s=30,
+        vehicle_id="drone1",
+        early_draft_enabled=True,
+        agent_early_draft="on",
+    )
+    t0 = datetime(2025, 9, 17, 8, 20, 25, tzinfo=timezone.utc)
+    from app.alerts import AlertMonitor
+    run = eng.Run(
+        run_id="run-draft",
+        scenario_id="2.1.2",
+        speed=1.0,
+        replay_start=t0 - timedelta(seconds=120),
+        replay_end=t0 + timedelta(seconds=120),
+        window_start=t0 + timedelta(seconds=26),
+        cutoff=t0,
+        monitor=AlertMonitor(threshold=22.0),
+        latest_forecast={"q10_min": 18.0, "cutoff": t0},
+        latest_obs={"avg_cn0": 24.0, "sat_count": 10},
+    )
+    engine.run = run
+
+    def fake_propose_traced(run_id, evidence):
+        if delay_s > 0:
+            time.sleep(delay_s)
+        return dec, None, "trace-123", {"hedge_fired": False, "winner": "primary"}
+
+    monkeypatch.setattr(engine, "_propose_traced", fake_propose_traced)
+    monkeypatch.setattr(engine, "_evidence", lambda r, ev: {
+        "run_id": r.run_id, "scenario_id": r.scenario_id, "episode": ev["episode"],
+        "trigger": ev["reason"], "evidence_cutoff": r.cutoff, "forecast": r.latest_forecast,
+    })
+    monkeypatch.setattr(eng.db, "log_event", lambda run_id, pid, event, actor, detail, **kw: events.append((event, detail)))
+    monkeypatch.setattr(eng.bus, "publish", lambda topic, payload: bus_msgs.append((topic, payload)))
+    orig_discard = engine._record_draft_discarded
+    monkeypatch.setattr(engine, "_record_draft_discarded", lambda *a, **kw: (discarded.append(a), orig_discard(*a, **kw)))
+    return engine, run, t0, created, events, discarded, bus_msgs
+
+
+def test_step4_early_draft_confirmed_publishes_at_alert_time(monkeypatch):
+    engine, run, t0, created, events, discarded, _ = _make_engine_for_draft(monkeypatch, delay_s=0.0)
+
+    async def scenario():
+        # 1st breaching forecast -> starts internal draft, NO alert, NO proposal
+        evs1 = run.monitor.on_forecast(t0, 18.0)
+        assert evs1 == []
+        engine._start_early_draft(run, t0)
+        await asyncio.sleep(0.05)  # draft completes internally before 2nd forecast
+        assert created == []
+        assert [e[0] for e in events] == []
+
+        # 2nd consecutive breaching forecast -> alert raised, draft published immediately with confirming forecast
+        t1 = t0 + timedelta(seconds=5)
+        run.cutoff = t1
+        run.latest_forecast = {"q10_min": 17.5, "cutoff": t1}
+        evs2 = run.monitor.on_forecast(t1, 17.5)
+        assert len(evs2) == 1 and evs2[0]["kind"] == "alert_raised"
+        await engine._propose(run, evs2[0])
+
+    asyncio.run(scenario())
+    assert len(created) == 1
+    assert created[0]["evidence"]["evidence_cutoff"] == t0 + timedelta(seconds=5)
+    assert created[0]["evidence"]["forecast"]["q10_min"] == 17.5
+    assert created[0]["evidence"]["early_draft_used"] is True
+    assert discarded == []
+    assert any(e[0] == "proposed" and e[1]["early_draft_used"] is True for e in events)
+
+
+def test_step4_early_draft_not_confirmed_discards_silently(monkeypatch):
+    engine, run, t0, created, events, discarded, bus_msgs = _make_engine_for_draft(monkeypatch, delay_s=0.0)
+
+    async def scenario():
+        # 1st breaching forecast starts draft
+        assert run.monitor.on_forecast(t0, 18.0) == []
+        engine._start_early_draft(run, t0)
+        await asyncio.sleep(0.05)
+        # Next forecast does NOT breach -> discard draft
+        t1 = t0 + timedelta(seconds=5)
+        assert run.monitor.on_forecast(t1, 30.0) == []
+        engine._discard_early_draft(run, reason="next_forecast_did_not_confirm")
+
+    asyncio.run(scenario())
+    assert created == []
+    assert events == []
+    assert bus_msgs == []
+    assert len(discarded) == 1 and discarded[0][3] == "next_forecast_did_not_confirm"
+
+
+def test_step4_early_draft_alert_before_draft_ready_publishes_on_completion(monkeypatch):
+    engine, run, t0, created, events, discarded, _ = _make_engine_for_draft(monkeypatch, delay_s=0.15)
+
+    async def scenario():
+        assert run.monitor.on_forecast(t0, 18.0) == []
+        engine._start_early_draft(run, t0)
+        # Alert arrives while draft is still in flight
+        t1 = t0 + timedelta(seconds=5)
+        run.cutoff = t1
+        run.latest_forecast = {"q10_min": 16.0, "cutoff": t1}
+        evs2 = run.monitor.on_forecast(t1, 16.0)
+        assert len(evs2) == 1 and evs2[0]["kind"] == "alert_raised"
+        assert not run._draft_task.done()
+        await engine._propose(run, evs2[0])
+
+    asyncio.run(scenario())
+    assert len(created) == 1
+    assert created[0]["evidence"]["early_draft_used"] is True
+    assert created[0]["evidence"]["forecast"]["q10_min"] == 16.0
+    assert discarded == []

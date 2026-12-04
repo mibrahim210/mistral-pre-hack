@@ -19,3 +19,7 @@ Phase 1 is strictly **OFFLINE** (no replays, no container restarts, no simulator
 ## Step 3 — Hedged Request (`AGENT_HEDGE`, `HEDGE_AFTER_S=7.0`) (DONE)
 - Implemented hedged Mistral calls in `backend/app/agent.py` (`decide_with_meta` + `decide`): fires one identical second call if primary has not returned a valid `Decision` after `hedge_after_s` (at most 2 calls per alert), takes the first valid response, cancels the other, and records `metadata={"hedge": "primary"|"hedge", "winner": True|False}` on both Langfuse generation spans.
 - Added 4 unit tests in `backend/tests/test_m8l_latency.py` (slow primary -> hedge wins, fast primary -> no hedge, invalid first -> waits for second, both fail -> error).
+
+## Step 4 — Early Drafting on First Breaching Forecast (`AGENT_EARLY_DRAFT=on|off`) (DONE)
+- Implemented internal pre-alert drafting in `backend/app/engine.py`: starts an internal draft task on the first breaching forecast (`q10 < threshold`), never creates a proposal or event before `alert_raised`. When the 2nd consecutive breaching forecast confirms, awaits/uses the draft and builds fresh alert-confirming `evidence` (preserving both the confirming forecast and `early_draft_cutoff`). If the next forecast does not confirm, discards the draft (no event, no proposal) and records a `draft_discarded` Langfuse trace span only.
+- Added 3 unit tests in `backend/tests/test_m8l_latency.py` (confirm -> published at alert time; no confirm -> discarded silently with `draft_discarded` span; alert before draft ready -> published when draft completes).
