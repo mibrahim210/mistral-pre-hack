@@ -96,6 +96,10 @@ try {
   $flags = $state.stability_flags
   $flagsOk = ($null -ne $flags) -and ($flags.traces -eq $expectedTraces) -and ($flags.serialize -eq $expectedSerialize)
   Check "Stability flags active" $flagsOk "traces=$($flags.traces), serialize=$($flags.serialize); expected=$expectedTraces/$expectedSerialize"
+  $dressingFlag = if ($flags.dressing) { $flags.dressing } else { 'off' }
+  $debrisFlag = if ($flags.debris) { $flags.debris } else { 'off' }
+  $gradeFlag = if ($envMap.ContainsKey('NEXT_PUBLIC_SIM_GRADE')) { $envMap['NEXT_PUBLIC_SIM_GRADE'] } else { 'off' }
+  Check "M8v visual flags" $true "dressing=$dressingFlag, debris=$debrisFlag, display_grade=$gradeFlag, onboard_hud=on"
 
   # Home drift check: FAIL if take-off / hover point > 3 m from first-boot home (or origin)
   $homeRef = if ($state.scene -and $state.scene.first_boot_home_ned -and $state.scene.first_boot_home_ned.Count -ge 2) {

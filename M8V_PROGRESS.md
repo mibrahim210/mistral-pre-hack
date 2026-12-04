@@ -29,3 +29,15 @@ Timebox: 2 h (started 2026-12-04 16:10 Europe/Paris, deadline 18:10 Paris). Base
   - `abc` (+14 seeded debris `>=15 m` from hover, outside `10 m` corridor, physics off): CPU `67.3%` (`+1.9 pts` vs baseline), luma `180.8 / std 16.3`
 - Captured all screenshots: `overview-ruin-{off,a,ab,abc}.png`, `overview-ruin-{off,a,ab,abc}-graded.png`, `onboard-ruin.png`, and `part1-colour-contrast.png`.
 - Regression: `27/27` bridge tests passed, `12/12` Playwright tests passed (`21.8 s`).
+
+## Part 5 — Live Check (`verify_live.cjs A --ui` with `ruin + debris`) (DONE)
+- Fresh simulator restart (`heading=2.32°`, `traces=off, serialize=on, dressing=ruin, debris=on`), ran `verify_live.cjs A --ui` -> `run-20261204T153149-ddc7` (`exit 0`, 0 AirSim crashes).
+- Timing: `alert->proposal = 10.35 s` (`early_draft=True, hedge_fired=True, winner=primary`), approved **`-2.344 s` before drift**, `ACK 12.02 ms` / `ALT_HOLD` observed `14.18 ms`, `restore=True`.
+- **Gate failure on `ruin + debris`:** Bridge ramp stopped at `14/30` (`7.0 m`) at `15:36:42 UTC` due to `disturbance_error: fresh SITL identity required (heartbeat_age_s=4.11 s)`. Per Part 5 rule, set `BRIDGE_SCENE_DRESSING=off` and `BRIDGE_SCENE_DEBRIS=off` in `.env` and reported honestly.
+- **Backend event-loop pause check:** Detected 6 pauses `> 5 s` (`5.10–16.26 s`, max `16.26 s` at `15:36:39–15:36:56 UTC`), caused by Timestral 2-thread CPU inference saturating the 2-vCPU `backend` container while Chromium polled cameras through `backend`.
+- Saved named screenshots: `overview-holding.png`, `overview-drift.png`, `banner-countdown.png`, `onboard-hud.png`.
+
+## Part 6 — Preflight, Docs, Regressions, Report, Fresh READY State (DONE)
+- Added M8v visual flags line (`dressing`, `debris`, `display_grade`, `onboard_hud`) to `scripts/preflight.ps1`.
+- Updated `OPERATOR_TEST.md`, `DEMO_RUNBOOK.md`, and wrote `M8V_REPORT.md`.
+- Reverted `.env` to `BRIDGE_SCENE_DRESSING=off`, `BRIDGE_SCENE_DEBRIS=off`, `NEXT_PUBLIC_SIM_GRADE=off`.

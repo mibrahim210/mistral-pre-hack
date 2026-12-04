@@ -25,7 +25,10 @@ BRIDGE_SCENE_DUST=0.05
 BRIDGE_SCENE_TOD=on
 BRIDGE_SCENE_TRACES=off
 BRIDGE_AIRSIM_SERIALIZE=on
+BRIDGE_SCENE_DRESSING=off
+BRIDGE_SCENE_DEBRIS=off
 NEXT_PUBLIC_SIM_CAMERA=on
+NEXT_PUBLIC_SIM_GRADE=off
 NEXT_PUBLIC_API_URL=http://localhost:8000
 FORECAST_CONTEXT_S=600
 FORECAST_HORIZON_S=60
@@ -103,7 +106,7 @@ p.write_text(text,encoding='utf-8')
 
 ## Browser and recording
 
-Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header and the **Chime** toggle is ON. Return to Mission Control, verify the viewport defaults to **Overview** (`Overview / Chase / Track` selector) with SVG corridor/EW/reticle overlays and bottom-right `ONBOARD CAM`, set browser zoom to **80%**, press **F11**, and keep one console tab open. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
+Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header and the **Chime** toggle is ON. Return to Mission Control, verify the viewport defaults to **Overview** (`Overview / Chase / Track` selector) with SVG corridor (green), EW zone (magenta with white halo), red true-path, blue GPS-reported, and DRONE reticle + heading arrow + status label overlays, plus the bottom-right `ONBOARD CAM` (`EO-SIM · simulated`) SVG HUD. Set browser zoom to **80%**, press **F11**, and keep one console tab open. Optional CSS display grade (`NEXT_PUBLIC_SIM_GRADE=on` or `?grade=on`) adds `"· display graded"` to the caption at zero simulator cost while keeping overlays ungraded. Note: if `BRIDGE_SCENE_DRESSING=ruin` is opted in manually, `/reset` clears weather and spawned debris, while re-textured objects remain until AirSim restarts. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
 
 Use OBS with a dedicated scene/profile (`M8Verify`): capture the console window, output 1920×1080 at 30 FPS, H.264 NVENC (`RecEncoder=nvenc` -> `obs_nvenc_h264_tex` on RTX 3070 Laptop GPU, NVENC 13.0), single-pass, look-ahead off, MKV/MP4 recording. Launch OBS with `--disable-shutdown-check` (and clear any stale `%APPDATA%\obs-studio\.sentinel\*` file) so Safe Mode dialogs do not block startup. Verified 60.14 s 1080p30 NVENC recording with the live simulator running: `2.83 MB` (`hybrid_mp4`), `29.1 FPS` mean, **`1.77%` mean (`4.80%` max) OBS CPU usage**, `31/1615` (`1.92%`) skipped encode frames. Disable unused capture/browser sources and preview if headroom is tight.
 
