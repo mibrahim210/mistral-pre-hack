@@ -1,0 +1,12 @@
+# M8L Progress — Reduce Mistral Large 4 Proposal Latency
+
+Timebox: started 2026-12-04 11:43 Europe/Paris (deadline 13:43 Paris). Base commit: `ff3dcf8`.
+Phase 1 is strictly **OFFLINE** (no replays, no container restarts, no simulator interaction until user replies `"manual test done"`).
+
+## Step 1 — Baseline Measurement (DONE)
+- **ClickHouse (`action_events`, all `n=40` Mistral runs):** `min = 7.84 s`, `median = 17.74 s`, `p90 = 28.69 s`, `max = 49.75 s`. Evidence: `m8_out/m8l/baseline-metrics.json`, script: `scripts/m8l_measure.py`.
+- **Backend `agent.timing` logs (today's live runs):**
+  - `run-20261204T101501-fdce`: `client_init_ms=0.0`, `mistral_call_s=18.514`, `prompt_tokens=811`, `output_tokens=1255`, `validate_ms=118.6`.
+  - `run-20261204T102714-1aea`: `client_init_ms=0.0`, `mistral_call_s=20.764`, `prompt_tokens=813`, `output_tokens=1640`, `validate_ms=3.3`.
+- **Where the time goes:** Client init (`0.0 ms`), JSON validation (`3–119 ms`), and prompt prefill (`~812 tokens`) are negligible. **>95% of latency is Mistral Large 4 generating `1,255–1,640` output tokens** (mostly internal thinking tokens before emitting the ~70-token JSON object) plus occasional API tail spikes (`26.6–49.8 s`).
+- **Mistral Large 4 `reasoning_effort` docs check:** Supported values are exclusively `low`, `medium`, `high` (`none` and `minimal` return HTTP 400). `agent.py` already uses the lowest supported value (`reasoning_effort="low"`).
