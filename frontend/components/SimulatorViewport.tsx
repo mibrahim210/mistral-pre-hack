@@ -150,6 +150,7 @@ export function SimulatorViewport({
   const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [chaseFrame, setChaseFrame] = useState<LoadedFrame | null>(null);
   const [frontSrc, setFrontSrc] = useState<string | null>(null);
+  const [frontTs, setFrontTs] = useState<number | null>(null);
   const [layers, setLayers] = useState<OverlayLayers>(DEFAULT_LAYERS);
   const [activeDot, setActiveDot] = useState<"true" | "reported" | null>(null);
 
@@ -276,6 +277,7 @@ export function SimulatorViewport({
         const prevUrl = frontUrlRef.current;
         frontUrlRef.current = url;
         setFrontSrc(url);
+        setFrontTs(Date.now() / 1000);
         if (prevUrl) URL.revokeObjectURL(prevUrl);
       } catch {
         // keep last good onboard frame
@@ -309,6 +311,24 @@ export function SimulatorViewport({
       ? droneState.relative_alt_m
       : chaseFrame?.meta.relative_alt_m ?? null;
   const altLabel = altValue !== null ? `${altValue.toFixed(1)} m` : "—";
+  const headingDeg =
+    typeof droneState?.heading_deg === "number" && Number.isFinite(droneState.heading_deg)
+      ? ((droneState.heading_deg % 360) + 360) % 360
+      : typeof chaseFrame?.meta.heading_deg === "number" && Number.isFinite(chaseFrame.meta.heading_deg)
+        ? ((chaseFrame.meta.heading_deg % 360) + 360) % 360
+        : null;
+  const hudGpsErrM =
+    typeof chaseFrame?.meta.separation_m === "number" && Number.isFinite(chaseFrame.meta.separation_m)
+      ? chaseFrame.meta.separation_m
+      : typeof droneState?.separation_m === "number" && Number.isFinite(droneState.separation_m)
+        ? droneState.separation_m
+        : null;
+  const hudUtcStr = useMemo(() => {
+    const epoch = frontTs ?? chaseFrame?.meta.ts ?? null;
+    if (!epoch || !Number.isFinite(epoch)) return "--:--:--Z";
+    const d = new Date(epoch * 1000);
+    return d.toISOString().slice(11, 19) + "Z";
+  }, [frontTs, chaseFrame?.meta.ts]);
 
   const show3d = canUse3d && viewMode !== "track";
   const disturbanceActive = Boolean(
@@ -975,31 +995,131 @@ export function SimulatorViewport({
               </svg>
             )}
 
-            {/* Bottom-right Onboard Camera PiP */}
+            {/* Bottom-right Onboard Camera PiP with SVG HUD */}
             <div
               data-testid="onboard-cam-inset"
-              className="absolute bottom-3 right-3 w-44 sm:w-56 rounded-md overflow-hidden border border-border-strong bg-header-bg shadow-md"
+              className="absolute bottom-3 right-3 w-56 sm:w-64 rounded-md overflow-hidden border border-border-strong bg-header-bg shadow-md"
             >
               <div className="flex items-center justify-between px-2.5 py-1 bg-header-bg text-on-header">
-                <span className="font-mono text-mono-sm text-on-header">
+                <span className="font-mono text-[11px] font-semibold text-on-header">
                   ONBOARD CAM
                 </span>
-                <span className="font-mono text-mono-sm text-on-header-muted">
-                  EO-SIM
+                <span
+                  data-testid="hud-eo-label"
+                  className="font-mono text-[10px] text-on-header-muted"
+                >
+                  EO-SIM · simulated
                 </span>
               </div>
-              {frontSrc ? (
-                <img
-                  src={frontSrc}
-                  alt="Onboard front camera feed from AirSim"
-                  data-testid="sim-front-img"
-                  className="w-full aspect-video object-cover block"
-                />
-              ) : (
-                <div className="w-full aspect-video flex items-center justify-center font-mono text-mono-sm text-on-header-muted">
-                  waiting…
-                </div>
-              )}
+              <div className="relative w-full aspect-video bg-header-bg">
+                {frontSrc ? (
+                  <img
+                    src={frontSrc}
+                    alt="Onboard front camera feed from AirSim"
+                    data-testid="sim-front-img"
+                    className="w-full h-full object-cover block"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center font-mono text-mono-sm text-on-header-muted">
+                    waiting…
+                  </div>
+                )}
+                {/* Onboard EO-SIM SVG HUD overlay (readable at 80% zoom) */}
+                <svg
+                  viewBox="0 0 320 180"
+                  data-testid="onboard-hud-svg"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  aria-label="Onboard camera telemetry HUD"
+                >
+                  {/* Center crosshair with dark outline halo */}
+                  <g data-testid="hud-crosshair">
+                    <line x1="142" y1="90" x2="154" y2="90" stroke="#0F172A" strokeWidth="3" strokeOpacity="0.7" />
+                    <line x1="166" y1="90" x2="178" y2="90" stroke="#0F172A" strokeWidth="3" strokeOpacity="0.7" />
+                    <line x1="160" y1="74" x2="160" y2="84" stroke="#0F172A" strokeWidth="3" strokeOpacity="0.7" />
+                    <line x1="160" y1="96" x2="160" y2="106" stroke="#0F172A" strokeWidth="3" strokeOpacity="0.7" />
+                    <line x1="142" y1="90" x2="154" y2="90" stroke="#F8FAFC" strokeWidth="1.4" />
+                    <line x1="166" y1="90" x2="178" y2="90" stroke="#F8FAFC" strokeWidth="1.4" />
+                    <line x1="160" y1="74" x2="160" y2="84" stroke="#F8FAFC" strokeWidth="1.4" />
+                    <line x1="160" y1="96" x2="160" y2="106" stroke="#F8FAFC" strokeWidth="1.4" />
+                    <circle cx="160" cy="90" r="2.2" fill="none" stroke="#F8FAFC" strokeWidth="1.2" />
+                  </g>
+
+                  {/* Top-left: REC dot + UTC timestamp */}
+                  <g data-testid="hud-rec-ts">
+                    <rect x="6" y="6" width="112" height="19" rx="3" fill="rgba(15,23,42,0.78)" />
+                    <circle cx="15" cy="15.5" r="3.5" fill="#EF4444" />
+                    <text
+                      x="23"
+                      y="19.5"
+                      fill="#F8FAFC"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="11"
+                      fontWeight="600"
+                    >
+                      REC {hudUtcStr}
+                    </text>
+                  </g>
+
+                  {/* Top-right: Mode */}
+                  <g data-testid="hud-mode">
+                    <rect x="234" y="6" width="80" height="19" rx="3" fill="rgba(15,23,42,0.78)" />
+                    <text
+                      x="274"
+                      y="19.5"
+                      textAnchor="middle"
+                      fill="#F8FAFC"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="11"
+                      fontWeight="700"
+                    >
+                      {modeLabel}
+                    </text>
+                  </g>
+
+                  {/* Bottom-left: Altitude + Heading */}
+                  <g data-testid="hud-alt-hdg">
+                    <rect x="6" y="155" width="154" height="19" rx="3" fill="rgba(15,23,42,0.78)" />
+                    <text
+                      x="12"
+                      y="168.5"
+                      fill="#F8FAFC"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="11"
+                      fontWeight="600"
+                    >
+                      ALT {altValue !== null ? `${altValue.toFixed(1)}m` : "—"} · HDG{" "}
+                      {headingDeg !== null ? `${Math.round(headingDeg).toString().padStart(3, "0")}°` : "—"}
+                    </text>
+                  </g>
+
+                  {/* Bottom-right: GPS error */}
+                  <g data-testid="hud-gps-err">
+                    <rect
+                      x="204"
+                      y="155"
+                      width="110"
+                      height="19"
+                      rx="3"
+                      fill={
+                        hudGpsErrM !== null && hudGpsErrM >= 3
+                          ? "rgba(180,35,24,0.88)"
+                          : "rgba(15,23,42,0.78)"
+                      }
+                    />
+                    <text
+                      x="259"
+                      y="168.5"
+                      textAnchor="middle"
+                      fill="#F8FAFC"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="11"
+                      fontWeight="600"
+                    >
+                      ERR {hudGpsErrM !== null ? `${hudGpsErrM.toFixed(1)}m` : "—"}
+                    </text>
+                  </g>
+                </svg>
+              </div>
             </div>
           </>
         ) : hasPosition ? (

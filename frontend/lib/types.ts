@@ -147,6 +147,7 @@ export interface DroneState {
   mode?: string | null;
   armed?: boolean;
   relative_alt_m?: number | null;
+  heading_deg?: number | null;
   rc3_override?: boolean;
   glitch_m?: number;
   disturbance_active?: boolean;
@@ -190,6 +191,7 @@ export interface FrameMeta {
   };
   separation_m: number | null;
   relative_alt_m: number | null;
+  heading_deg?: number | null;
   disturbance_active: boolean;
 }
 
