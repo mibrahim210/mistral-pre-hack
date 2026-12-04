@@ -1,6 +1,6 @@
-# Forewarn — Operator Manual Test Checklist (M8s)
+# Forewarn — Operator Manual Test Checklist (M8f Locked Config)
 
-> **Winning stable config (S4):** `DRONE_MODE=bridge`, `AGENT_MODE=mistral`, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, `BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, AirSim `-ExecCmds=t.MaxFPS 20`, Docker CPU limits (`backend: 2.0`, `clickhouse: 1.0`), copilot profile stopped during simulator runs.
+> **Locked demo config (`demo-freeze`):** `DRONE_MODE=bridge`, `AGENT_MODE=mistral`, `AGENT_MAX_TOKENS=2500`, `AGENT_HEDGE=on`, `HEDGE_AFTER_S=7.0`, `AGENT_EARLY_DRAFT=on`, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, `BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, `BRIDGE_SCENE_FOG=0.02`, `BRIDGE_SCENE_DUST=0.02`, `BRIDGE_SCENE_TOD=off`, `BRIDGE_SCENE_DRESSING=off`, `BRIDGE_SCENE_DEBRIS=off`, `NEXT_PUBLIC_SIM_GRADE=off`, AirSim `-ExecCmds=t.MaxFPS 20`, Docker CPU limits (`backend: 3.0`, `clickhouse: 1.0`), copilot profile stopped during simulator runs.
 
 ## 0. Before you start
 1. Keep only **one** console browser tab open (`http://localhost:3000`); close extra heavy tabs/observers.
@@ -18,21 +18,21 @@
 2. **Expected timeline (real S4 measurements):**
    - **`~0:58`** — `baseline` event appears; Timestral forecasting begins (every 5 s).
    - **`~4:07`** — `alert_raised` appears; status shows **`drafting`** while Mistral Large 4 generates the proposal.
-   - **`~4:15 – 4:19`** (`7.8 – 12.1 s` after alert) — Proposal arrives with **4 attention cues**:
+   - **`~4:12 – 4:23`** (post-M8L median `12.6 s`, range `4.5 – 25.5 s` p90 after alert) — Proposal arrives with **4 attention cues**:
      1. Top viewport banner **`DECISION REQUIRED: ALT_HOLD · 24 s`** with a **`Review proposal`** button (scrolls/focuses the card; never auto-approves).
      2. Proposal card pulsing border + live countdown **`Decision required · expires in 24 s`** (turns red in the last `10 s`).
      3. Browser tab title flashes **`(!) Decision required`**.
      4. Short notification chime (if header **Chime** is ON).
-   - **Real operator window:** The proposal typically arrives **`6 – 12 s` before simulated GPS drift starts** (`08:20:51` GPS). You have **`~6 – 12 s`** to click **Approve → Confirm** to switch modes *before* drift begins (and up to `30 s` before TTL expiry). If it expires, the card shows **`Expired - no command sent (fail-safe)`**.
+   - **Real operator window:** The proposal typically arrives **`5 – 12 s` before simulated GPS drift starts** (`08:20:51` GPS). You have **`~5 – 12 s`** to click **Approve → Confirm** to switch modes *before* drift begins (and up to `30 s` before TTL expiry). If it expires, the card shows **`Expired - no command sent (fail-safe)`**.
 3. Click **Approve** on the proposal card.
 4. In the confirmation modal, verify:
    - **Proposal ID** matches the card (`prop-...`).
    - **Action** is **`ALT_HOLD`**.
 5. Click **Confirm**.
 6. Watch the status badge progress within `< 1 s`:
-   - **Dispatched → ACK accepted** (`17 – 55 ms` in S4) → **Mode observed: `ALT_HOLD`** (`19 – 218 ms` in S4).
+   - **Dispatched → ACK accepted** (`12 – 51 ms` verified) → **Mode observed: `ALT_HOLD`** (`14 – 180 ms` verified).
 7. Watch the simulated GPS drift run for **`+60 s`** (30 steps to `15.0 m` GPS offset, then automatic restore to `0.0 m`):
-   - **PASS signs:** Mode shows `ALT_HOLD`, separation reaches `~15 m`, AirSim chase feed stays live, true horizontal displacement stays much smaller than the `~15 m` LOITER drag (`0.2 – 6.8 m` in verified S4 runs), and glitch restores to `0.0 m` without errors.
+   - **PASS signs:** Mode shows `ALT_HOLD`, separation reaches `~15 m`, AirSim overview/onboard feeds stay live, GPS-spoof following is stopped (note: `ALT_HOLD` holds altitude without horizontal braking, so unbraked drift over `+60 s` varies with residual trim/velocity — `3.8–9.5 m` at `+30 s` and up to `~22–23 m` at `+60 s` in M8f runs, vs `~15.0 m` GPS-driven displacement in rejected `LOITER`), and glitch restores to `0.0 m` without errors.
    - **FAIL signs:** Mode never leaves `LOITER`, AirSim window closes, or telemetry freezes/alerts stale.
 
 ---

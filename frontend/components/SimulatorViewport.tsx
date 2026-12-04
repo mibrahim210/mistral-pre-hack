@@ -941,7 +941,7 @@ export function SimulatorViewport({
               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2">
                 <Radio className="w-7 h-7 text-focus-ring" aria-hidden="true" />
                 <p className="font-body text-body-sm text-on-header">
-                  Connecting to AirSim chase camera…
+                  Connecting to AirSim {activeCameraName} camera…
                 </p>
               </div>
             )}

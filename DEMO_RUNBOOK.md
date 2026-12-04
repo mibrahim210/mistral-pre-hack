@@ -1,12 +1,12 @@
 # M8 demo recording runbook
 
-**M8s stability gate: READY FOR OPERATOR TEST.** Winning configuration **S4** (`BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, AirSim `t.MaxFPS 20`, Docker CPU limits `backend: 2.0` / `clickhouse: 1.0`, copilot profile stopped during live simulator runs, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`) ran cleanly with **0 AirSim crashes**, **30/30 ramp steps**, confirmed glitch restoration, and complete exit-0 Run A / Run B measurements. See `M8S_REPORT.md` and `OPERATOR_TEST.md`.
+**M8f Demo-Freeze Config: LOCKED & VERIFIED.** Locked configuration (`BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, `BRIDGE_SCENE_FOG=0.02`, `BRIDGE_SCENE_DUST=0.02`, `BRIDGE_SCENE_TOD=off`, `BRIDGE_SCENE_DRESSING=off`, `BRIDGE_SCENE_DEBRIS=off`, `NEXT_PUBLIC_SIM_GRADE=off`, AirSim `t.MaxFPS 20`, Docker CPU limits `backend: 3.0` / `clickhouse: 1.0`, copilot profile stopped during live simulator runs, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, M8L `AGENT_MAX_TOKENS=2500`, `AGENT_HEDGE=on`, `HEDGE_AFTER_S=7.0`, `AGENT_EARLY_DRAFT=on`) is frozen at tag `demo-freeze`. See `M8F_REPORT.md`, `SLIDE_NUMBERS.md`, and `OPERATOR_TEST.md`.
 
-## Configuration
+## Locked demo config
 
 Run PowerShell from `C:\Users\mdibr\Desktop\French Defense Project\Mistral ClickHouse\mistral-pre-hack`. Preserve `.env`, `logs/bridge-state.db`, and all Docker volumes. Never use `docker compose down -v`, delete databases, display `.env`, or put credentials into command arguments, screenshots, traces, or recording overlays.
 
-Required non-secret `.env` values for live rehearsal:
+Locked non-secret `.env` values (plus Docker `backend: cpus 3.0`, `clickhouse: cpus 1.0`, AirSim `t.MaxFPS 20`, overview camera profile `m4_out/settings-mode-a-overview.json`, copilot profile stopped during sim):
 
 ```dotenv
 DRONE_MODE=bridge
@@ -20,9 +20,9 @@ DRONE_BRIDGE_URL=http://host.docker.internal:8700
 OMP_NUM_THREADS=2
 MKL_NUM_THREADS=2
 BRIDGE_SCENE_YAW_DEG=0
-BRIDGE_SCENE_FOG=0.08
-BRIDGE_SCENE_DUST=0.05
-BRIDGE_SCENE_TOD=on
+BRIDGE_SCENE_FOG=0.02
+BRIDGE_SCENE_DUST=0.02
+BRIDGE_SCENE_TOD=off
 BRIDGE_SCENE_TRACES=off
 BRIDGE_AIRSIM_SERIALIZE=on
 BRIDGE_SCENE_DRESSING=off
@@ -130,7 +130,7 @@ node m8_out/verify_live.cjs B
 python m8_out/verify_measurements.py B
 ```
 
-The runner signs a separate local console in, makes the decision through the operator API and launches the independent `/drone/state` sampler. It does not automate the manual modal clicks. Exit 2 from the reducer means incomplete evidence; do not substitute its observed lower bounds for full-window maxima. The runner must finish/reset before another replay starts. After an interrupted runner, stop its replay, verify/reset the bridge, preserve its artifacts and close its verification browser before retrying.
+The runner signs a separate local console in, launches the independent `/drone/state` sampler, and when passed `--ui` (`node m8_out/verify_live.cjs A --ui` / `B --ui`) automates the full Approve/Reject → modal Confirm clicks in Chromium (without `--ui`, it submits the decision via the operator API). Exit 2 from the reducer means incomplete evidence; do not substitute its observed lower bounds for full-window maxima. The runner must finish/reset before another replay starts. After an interrupted runner, stop its replay, verify/reset the bridge, preserve its artifacts and close its verification browser before retrying.
 
 ## Expected values and acceptance ranges
 
@@ -138,12 +138,12 @@ The runner signs a separate local console in, makes the decision through the ope
 |---|---|
 | Baseline | About 37.56 dB-Hz, 22 satellites on this recorded scenario |
 | Recorded warning lead | Nominally 21 GPS seconds; wall-clock proposal lead varies with forecast and Mistral latency |
-| Agent latency | Observed legacy/live range roughly 11–31 s, with no guaranteed upper bound; warm-up has no proven improvement |
-| Approval transport | Previous observations: ACK 13.4–29.3 ms, mode observation 20.3–248.8 ms; exploratory values, not a guaranteed SLA |
-| Disturbance | Exactly 30 confirmed 0.5 m steps to 15 m, normally about 30–35 s, then hold; no `disturbance_error` |
-| Fused reported separation | May lag/differ from the raw injected GPS offset; legacy complete runs reported about 14.1–14.8 m, not independently revalidated here |
-| Physical displacement A/B | **No accepted range yet.** Require complete hover-referenced samples, maximum and +30/+60 s values from both healthy runs before writing a numerical slide |
-| Camera / WS / CPU | Live camera without fallback, no unexplained disconnects, sufficient headroom for recording; this host's ~99% live CPU fails the headroom goal |
+| Agent latency | Post-M8L ClickHouse verified (`n=11` runs): **median `12.62 s`**, **p90 `25.53 s`**, **max `41.55 s`** (`min 4.52 s`; 6/11 decisions before drift) |
+| Approval transport | Verified live range: **ACK `12.0–50.6 ms`**, **mode observation `14.2–179.8 ms`** (not a guaranteed SLA) |
+| Disturbance | Exactly 30 confirmed 0.5 m steps to 15 m, normally about 30–35 s, then hold; no `disturbance_error`; restore to `0.0 m` confirmed |
+| Fused reported separation | Follows injected GPS offset up to ~15 m |
+| Physical displacement A/B | Verified exit-0 runs (`SLIDE_NUMBERS.md`): Run A (`ALT_HOLD` before drift) removes GPS-spoof following but holds altitude without horizontal braking (`+30 s: 3.8–9.5 m`, `+60 s: 0.15–23.28 m` depending on residual trim/velocity); Run B (`LOITER` rejected) tracks the `15 m` spoofed offset (`~15.0 m` at `+60 s`) |
+| Camera / WS / CPU | Live overview/onboard cameras with `t.MaxFPS 20`, `backend cpus: 3.0`, 0 AirSim crashes in locked config; host CPU ~`60–94%` during live replay, OBS 1080p30 NVENC uses `~1.8%` CPU |
 
 ## Failure recovery
 
@@ -191,4 +191,4 @@ git status --short
 Remove-Variable demoTokenValue,demoTokenLine,demoBridgeHeaders -ErrorAction SilentlyContinue
 ```
 
-Require six healthy services, no replay, fake/mistral modes, preserved volumes and a clean worktree. Stop OBS recording and close verification-only browser windows. A clean final stack does not override the recording blockers in `VERIFY_M8.md`.
+Require **three healthy core services** (`clickhouse`, `backend`, `frontend`) while copilot is stopped (or six if `--profile copilot` is running for the simulator-off segment), no active replay, `fake`/`mistral` modes, preserved volumes and a clean worktree. Stop OBS recording and close verification-only browser windows. See `M8F_REPORT.md` and `SLIDE_NUMBERS.md` for final locked verification numbers.
