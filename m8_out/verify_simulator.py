@@ -8,7 +8,7 @@ if not lease: raise RuntimeError('sleep lease failed')
 (R/'m8_out/verify-lease.json').write_text(json.dumps({'pid':os.getpid(),'active':True}))
 ps=[]
 def start(args,name):
- f=open(R/('m8_out/verify-'+name+'.log'),'w'); p=subprocess.Popen(args,stdout=f,stderr=f,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP); ps.append(p); (R/'m8_out/verify-processes.json').write_text(json.dumps({str(x.pid):x.poll() for x in ps})); return p
+ f=open(R/('m8_out/verify-'+name+'.log'),'w'); p=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=f,stderr=f,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP); ps.append(p); (R/'m8_out/verify-processes.json').write_text(json.dumps({str(x.pid):x.poll() for x in ps})); return p
 def waitport(port,timeout):
  t=time.monotonic()+timeout
  while time.monotonic()<t:
@@ -21,8 +21,8 @@ try:
  waitport(41451,120); print('AirSim RPC ready; sleep lease held',flush=True)
  sitl=start(['wsl','-d','Ubuntu-22.04','-u','ardu','--','env','PYTHONUNBUFFERED=1','bash','/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh'],'sitl')
  time.sleep(25)
- bridge=start([str(R/'.venv-airsim/Scripts/python.exe'),'-m','drone_bridge.bridge'],'bridge')
- waitport(8700,30)
+ bridge=start([str(R/'.venv-airsim/Scripts/python.exe'),'-u','-m','drone_bridge.bridge'],'bridge')
+ waitport(8700,90)
  cfg={}
  for line in (R/'.env').read_text(encoding='utf-8-sig').splitlines():
   k,sep,v=line.partition('=')

@@ -2,6 +2,9 @@
 import csv,json,time,sys,urllib.request,pathlib,ctypes,os,threading,subprocess
 from datetime import datetime,timezone
 label=sys.argv[1];out=pathlib.Path(os.environ.get('M8_VERIFY_OUT',str(pathlib.Path(__file__).parent)));out.mkdir(parents=True,exist_ok=True)
+root=pathlib.Path(__file__).resolve().parents[1];btok=''
+for line in (root/'.env').read_text(encoding='utf-8-sig').splitlines():
+ if line.startswith('BRIDGE_TOKEN='):btok=line.split('=',1)[1].strip().strip('\"\'');break
 class FT(ctypes.Structure):_fields_=[('low',ctypes.c_uint32),('high',ctypes.c_uint32)]
 def ticks(f):return (f.high<<32)+f.low
 def cpu():
@@ -14,7 +17,7 @@ def camera():
  while not stop.is_set():
   for name in (['chase','front'] if n%2==0 else ['chase']):
    try:
-    with urllib.request.urlopen('http://localhost:8000/drone/camera/'+name+('/frame' if name=='chase' else ''),timeout=2) as r:
+    with urllib.request.urlopen('http://127.0.0.1:8000/drone/camera/'+name+('/frame' if name=='chase' else ''),timeout=2) as r:
      data=r.read()
      if not data.startswith(b'\x89PNG'):raise ValueError('invalid PNG')
      counts[name+'_ok']+=1
@@ -28,7 +31,8 @@ try:
   while True:
    now=datetime.now(timezone.utc);row={'utc':now.isoformat(),'elapsed_s':time.monotonic()-start};t=time.monotonic()
    try:
-    with urllib.request.urlopen('http://localhost:8000/drone/state',timeout=2.5) as r:s=json.load(r)
+    req=urllib.request.Request('http://127.0.0.1:8700/state',headers={'X-Bridge-Token':btok})
+    with urllib.request.urlopen(req,timeout=2.5) as r:s=json.load(r)
     if not isinstance(s.get('true_ned'),list) or len(s['true_ned'])!=3:raise ValueError('state unavailable')
     row.update({k:s.get(k) for k in fields if k in s})
     for k,v in zip(['true_n','true_e','true_d'],s['true_ned']):row[k]=v

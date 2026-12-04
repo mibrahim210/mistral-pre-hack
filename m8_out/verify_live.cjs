@@ -1,4 +1,4 @@
-﻿const fs = require('fs');
+const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { chromium } = require('../frontend/node_modules/playwright');
@@ -7,7 +7,7 @@ const out = process.env.M8_VERIFY_OUT || __dirname;
 fs.mkdirSync(out, { recursive: true });
 const samplerOnly = process.argv.includes('--sampler-only');
 const ui = process.argv.includes('--ui');
-const API = 'http://localhost:8000';
+const API = 'http://127.0.0.1:8000';
 // Credentials remain in memory; no request traces, videos, or headers are logged.
 const cfg = Object.fromEntries(fs.readFileSync(path.join(root, '.env'), 'utf8')
   .split(/\r?\n/).filter(line => !line.trim().startsWith('#') && line.includes('='))
@@ -101,7 +101,7 @@ async function api(endpoint, data, bridge = false) {
             const modalId = (await page.getByTestId('modal-proposal-id').textContent()).trim();
             if (modalId !== proposal.id) throw Error('Modal proposal ID mismatch');
             if (label === 'A') await page.screenshot({ path: path.join(out, 'ui-live-modal.png') });
-            const answered = page.waitForResponse(r => r.url() === `${API}/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}` && r.request().method() === 'POST');
+            const answered = page.waitForResponse(r => r.url().endsWith(`/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}`) && r.request().method() === 'POST');
             await page.getByTestId('btn-modal-confirm').click();
             const answer = await answered;
             if (!answer.ok()) throw Error('UI decision refused');
@@ -121,7 +121,7 @@ async function api(endpoint, data, bridge = false) {
       }
       const started = events.find(e => e.event === 'disturbance_started');
       if (started && !drift) { drift = started; save(label, 'drift.json', drift); console.log('Drift', label, drift.wall_ts); }
-      if (drift && Date.now() - Date.parse(drift.wall_ts + 'Z') >= 61000) break;
+      if (drift && Date.now() - Date.parse(drift.wall_ts + 'Z') >= 63000) break;
       await wait(400);
     }
     if (draftingShot) await draftingShot;

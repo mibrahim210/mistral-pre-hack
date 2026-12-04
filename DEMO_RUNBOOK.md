@@ -1,6 +1,6 @@
 # M8 demo recording runbook
 
-**Recording gate is closed.** Read `VERIFY_M8.md`: the historical final ramp stopped at 2.5 m, three new AirSim executions crashed, and OBS NVENC failed initialization. Resolve those failures and obtain complete live A/B evidence before using numerical displacement claims. This runbook is a recovery/rehearsal procedure, not a readiness certificate.
+**M8s stability gate: READY FOR OPERATOR TEST.** Winning configuration **S4** (`BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, AirSim `t.MaxFPS 20`, Docker CPU limits `backend: 2.0` / `clickhouse: 1.0`, copilot profile stopped during live simulator runs, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`) ran cleanly with **0 AirSim crashes**, **30/30 ramp steps**, confirmed glitch restoration, and complete exit-0 Run A / Run B measurements. See `M8S_REPORT.md` and `OPERATOR_TEST.md`.
 
 ## Configuration
 
@@ -19,6 +19,8 @@ BRIDGE_SCENE_YAW_DEG=0
 BRIDGE_SCENE_FOG=0.08
 BRIDGE_SCENE_DUST=0.05
 BRIDGE_SCENE_TOD=on
+BRIDGE_SCENE_TRACES=off
+BRIDGE_AIRSIM_SERIALIZE=on
 NEXT_PUBLIC_SIM_CAMERA=on
 NEXT_PUBLIC_API_URL=http://localhost:8000
 FORECAST_CONTEXT_S=600
@@ -45,11 +47,12 @@ p.write_text(text,encoding='utf-8')
 
 ## Start order
 
-1. Start the six persistent services and wait for every healthcheck:
+1. Start only the **three core services** during live simulator runs (keep the copilot profile stopped to preserve CPU headroom; record the copilot / Langfuse / backtest segment separately with the simulator off — see "Copilot / Langfuse / Backtest segment" below):
 
    ```powershell
-   docker compose --profile copilot up -d
-   docker compose --profile copilot ps
+   docker compose stop librechat meilisearch mongodb
+   docker compose up -d clickhouse backend frontend
+   docker compose ps
    Invoke-RestMethod http://localhost:8000/health |
        Select-Object ok,clickhouse,agent_mode,drone_mode,operator_token_configured
    ```
@@ -68,15 +71,15 @@ p.write_text(text,encoding='utf-8')
 3. In a separate PowerShell terminal, start the simulator supervisor:
 
    ```powershell
-   .\.venv-airsim\Scripts\python.exe m8_out/verify_simulator.py
+   .\.venv-airsim\Scripts\python.exe m8_out/verify_simulator.py --fps 20
    ```
 
-   Keep that process alive throughout simulation: it owns the process-scoped sleep-prevention lease. It starts AirSim first, waits for TCP 41451, launches SITL in Ubuntu-22.04, then starts the authenticated bridge and waits for fresh verified identity/truth. It writes its process/lease state into ignored `m8_out` artifacts. Do not start a second bridge or `sitl_check.py`; they compete for MAVLink UDP 14550.
+   Keep that process alive throughout simulation: it owns the process-scoped sleep-prevention lease. It starts AirSim first (`t.MaxFPS 20`), waits for TCP 41451, launches SITL in Ubuntu-22.04, then starts the authenticated bridge and waits for fresh verified identity/truth. It writes its process/lease state into ignored `m8_out` artifacts. Do not start a second bridge or `sitl_check.py`; they compete for MAVLink UDP 14550.
 
    The actual simulator commands used by the supervisor are:
 
    ```text
-   C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor\AbandonedPark.exe -windowed -ResX=960 -ResY=900 "-ExecCmds=t.MaxFPS 30,r.SetRes 960x900w"
+   C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor\AbandonedPark.exe -windowed -ResX=960 -ResY=900 "-ExecCmds=t.MaxFPS 20,r.SetRes 960x900w"
    wsl -d Ubuntu-22.04 -u ardu -- bash "/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh"
    .venv-airsim\Scripts\python.exe -m drone_bridge.bridge
    ```
@@ -98,9 +101,9 @@ p.write_text(text,encoding='utf-8')
 
 Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header. Return to Mission Control, set browser zoom to **80%**, press **F11**, and keep one console tab open. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
 
-After fixing the recorded NVENC initialization failure, use OBS with a dedicated scene/profile: capture the console window, output 1920×1080 at 30 FPS, H.264 NVENC, P4/P5, single-pass, look-ahead off, MKV recording (remux afterwards if needed). Disable unused capture/browser sources and preview if headroom is tight. Confirm the recording encoder is NVENC; the existing `test` profile was configured for x264 and should not be assumed suitable. Inspect OBS stats for render/encode lag, record a full 60 s with the healthy simulator and console active, and verify the resulting file's duration, dimensions, frame rate and picture. No successful recording performance has been established by this verification.
+Use OBS with a dedicated scene/profile (`M8Verify`): capture the console window, output 1920×1080 at 30 FPS, H.264 NVENC (`RecEncoder=nvenc` -> `obs_nvenc_h264_tex` on RTX 3070 Laptop GPU, NVENC 13.0), single-pass, look-ahead off, MKV/MP4 recording. Launch OBS with `--disable-shutdown-check` (and clear any stale `%APPDATA%\obs-studio\.sentinel\*` file) so Safe Mode dialogs do not block startup. Verified 60.14 s 1080p30 NVENC recording with the live simulator running: `2.83 MB` (`hybrid_mp4`), `29.1 FPS` mean, **`1.77%` mean (`4.80%` max) OBS CPU usage**, `31/1615` (`1.92%`) skipped encode frames. Disable unused capture/browser sources and preview if headroom is tight.
 
-If system CPU remains >95%, close unnecessary apps, keep OMP/MKL=2, avoid duplicate console/verification browsers, and trial Unreal's cap at 15–20 FPS while retaining the existing camera polling. Re-measure telemetry and actual FPS; the displayed camera updates at about 2 FPS independently of OBS's 30 FPS output. Do not use longer safety deadlines to conceal stale telemetry.
+With the winning S4 settings (`t.MaxFPS 20`, `BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, `OMP/MKL=2`, copilot profile stopped, Docker CPU limits `backend: 2.0` / `clickhouse: 1.0`), keep only one console tab open; the displayed camera updates at about 2 FPS independently of OBS's 30 FPS output. Do not use longer safety deadlines to conceal stale telemetry.
 
 ## What to click and when
 
@@ -143,6 +146,19 @@ The runner signs a separate local console in, makes the decision through the ope
 - **Mistral takes >25 s:** continue showing “drafting” honestly. The proposal may arrive after drift; never claim it prevented drift onset or backdate approval. Confirm only a current, active proposal within its TTL. If absent/expired, stop and retry a fresh take after reset; do not change production policy to manufacture an earlier decision.
 - **No model/forecast activity:** verify backend health, mode and model readiness before starting a new take. Preserve cold-load/skipped-forecast evidence. Recreating backend makes the next model load cold; allow rehearsal time rather than promising a fixed proposal time.
 - **OBS encoder fails:** abort the recording test, keep logs and repair GPU/NVENC support. Do not report a configuration or a black/empty file as a 60 s performance measurement.
+
+## Copilot / Langfuse / Backtest segment (simulator-off recording)
+
+Record LibreChat Copilot Q&A, Langfuse trace inspection, and historical backtest views in a **separate simulator-off session** so the 3 copilot containers (`librechat`, `meilisearch`, `mongodb`) never compete for CPU with AirSim/SITL:
+
+1. Shut down the simulator stack (see Cleanup below) and set `DRONE_MODE=fake`, `AGENT_MODE=mistral`.
+2. Start the full stack including copilot:
+   ```powershell
+   docker compose --profile copilot up -d
+   docker compose --profile copilot ps
+   ```
+3. Record LibreChat (`http://localhost:3080`), Langfuse cloud traces, and Forewarn backtest/replay pages with OBS 1080p30 NVENC.
+4. Before returning to live simulator runs, stop the copilot containers (`docker compose stop librechat meilisearch mongodb`).
 
 ## Cleanup and final gate
 

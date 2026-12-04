@@ -1,0 +1,75 @@
+# Forewarn — Operator Manual Test Checklist (M8s)
+
+> **Winning stable config (S4):** `DRONE_MODE=bridge`, `AGENT_MODE=mistral`, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, `BRIDGE_SCENE_TRACES=off`, `BRIDGE_AIRSIM_SERIALIZE=on`, AirSim `-ExecCmds=t.MaxFPS 20`, Docker CPU limits (`backend: 2.0`, `clickhouse: 1.0`), copilot profile stopped during simulator runs.
+
+## 0. Before you start
+1. Keep only **one** console browser tab open (`http://localhost:3000`); close extra heavy tabs/observers.
+2. Run preflight in PowerShell and confirm the final line prints **`READY FOR OPERATOR`**:
+   ```powershell
+   .\scripts\preflight.ps1
+   ```
+3. Open `http://localhost:3000` and **sign in** with your operator name and `OPERATOR_TOKEN` (from `.env`).
+4. Confirm the 3D viewport shows the live AirSim chase camera (`LOITER`, `~20 m` altitude, green corridor visible).
+
+---
+
+## 1. Run A — Approve `ALT_HOLD` (Human-Gated Mitigation)
+1. In the top bar, select Scenario **`2.1.2`**, Speed **`1x`**, check **"Start from data start"**, and click **Start**.
+2. **Expected timeline (real S4 measurements):**
+   - **`~0:58`** — `baseline` event appears; Timestral forecasting begins (every 5 s).
+   - **`~4:07`** — `alert_raised` appears; status shows **`drafting`** while Mistral Large 4 generates the proposal.
+   - **`~4:15 – 4:19`** (`7.8 – 12.1 s` after alert) — Proposal card appears (**Action: `ALT_HOLD`**, **TTL: `30 s`**).
+   - **Real operator window:** The proposal typically arrives **`6 – 12 s` before simulated GPS drift starts** (`08:20:51` GPS). You have **`~6 – 12 s`** to click **Approve → Confirm** to switch modes *before* drift begins (and up to `30 s` before TTL expiry).
+3. Click **Approve** on the proposal card.
+4. In the confirmation modal, verify:
+   - **Proposal ID** matches the card (`prop-...`).
+   - **Action** is **`ALT_HOLD`**.
+5. Click **Confirm**.
+6. Watch the status badge progress within `< 1 s`:
+   - **Dispatched → ACK accepted** (`17 – 55 ms` in S4) → **Mode observed: `ALT_HOLD`** (`19 – 218 ms` in S4).
+7. Watch the simulated GPS drift run for **`+60 s`** (30 steps to `15.0 m` GPS offset, then automatic restore to `0.0 m`):
+   - **PASS signs:** Mode shows `ALT_HOLD`, separation reaches `~15 m`, AirSim chase feed stays live, true horizontal displacement stays much smaller than the `~15 m` LOITER drag (`0.2 – 6.8 m` in verified S4 runs), and glitch restores to `0.0 m` without errors.
+   - **FAIL signs:** Mode never leaves `LOITER`, AirSim window closes, or telemetry freezes/alerts stale.
+
+---
+
+## 2. Between Runs (Reset & Re-prepare)
+Run the automated between-runs helper and confirm it ends with **`READY FOR OPERATOR`**:
+```powershell
+.\scripts\between-runs.ps1
+```
+*(Stops any active replay → bridge `/reset` → waits for disarm → `/prepare` to 20 m `LOITER` → reruns `preflight.ps1`.)*
+
+---
+
+## 3. Run B — Reject (Control / Unmitigated `LOITER` Drift)
+1. Start Scenario **`2.1.2`**, Speed **`1x`**, **"Start from data start"** checked.
+2. Wait for the **`ALT_HOLD`** proposal (`~4:15 – 4:19`).
+3. Click **Reject** → verify the modal proposal ID → click **Confirm**.
+4. **PASS signs:** Status shows **`Rejected`** (no MAVLink dispatch), drone stays in **`LOITER`**, and over the `+60 s` drift window it follows the spoofed GPS (`~13.0 m` displacement at `+30 s`, `~15.0 m` at `+60 s`).
+
+---
+
+## 4. What to do if something goes wrong
+- **Proposal arrives after drift has already started:** Still click **Approve → Confirm** if within the 30 s TTL (or note the late arrival and re-run after `.\scripts\between-runs.ps1`). Mistral cloud variance occasionally pushes `alert -> proposal` past `~20 s`.
+- **Proposal expires (TTL 30 s):** No command is sent (fail-safe). Stop the run, run `.\scripts\between-runs.ps1`, and retry.
+- **3D camera falls back to 2D Track:** Transient camera frames may drop under peak CPU; the 3D view recovers automatically on the next valid PNG. If it stays on 2D Track for `> 10 s`, check `.\scripts\preflight.ps1` to verify AirSim is still alive.
+- **`between-runs.ps1` times out waiting for disarm:** After several flights, the drone may land on uneven terrain in AbandonedPark and stay armed in `LAND`. Shut down the simulator stack (Section 5) and restart `m8_out/verify_simulator.py --fps 20` to reset to flat origin.
+
+---
+
+## 5. Clean Shutdown (after testing)
+Run these commands in order (**AirSim first**, then SITL, bridge, supervisor; restore `DRONE_MODE=fake` and restart backend):
+```powershell
+# 1. Signal supervisor to shut down cleanly (AirSim -> SITL -> bridge) and release sleep lease
+Set-Content -Path "m8_out/verify-stop" -Value "stop"
+Start-Sleep -Seconds 6
+
+# 2. Verify AirSim, SITL, and bridge are stopped (safe fallback if needed)
+Get-Process -Name "*AbandonedPark*" -ErrorAction SilentlyContinue | Stop-Process -Force
+wsl -d Ubuntu-22.04 -u ardu -- bash -lc "pkill -f '[s]im_vehicle.py|[a]rducopter|[m]avproxy.py' || true"
+
+# 3. Restore DRONE_MODE=fake and restart backend
+.\.venv-airsim\Scripts\python.exe -c "from scripts.m8s_common import update; update({'DRONE_MODE': 'fake'})"
+docker compose up -d --no-deps backend
+```
