@@ -10,7 +10,8 @@ from collections import deque
 
 
 GLITCH = 'SIM_GPS1_GLTCH_X'
-CAMERA_MAP = {'chase': 'chase', 'front': '0'}
+CAMERA_MAP = {'overview': 'overview', 'chase': 'chase', 'front': '0'}
+EXTERNAL_CAMERAS = {'overview'}
 
 
 class AirSimTransport:
@@ -566,6 +567,7 @@ class AirSimCamera:
         if name not in CAMERA_MAP:
             raise KeyError(name)
         cam_id = CAMERA_MAP[name]
+        is_ext = name in EXTERNAL_CAMERAS
         with self.lock:
             now = time.perf_counter()
             cached = self._cache.get(name)
@@ -573,10 +575,16 @@ class AirSimCamera:
                 return cached[1], cached[2]
             try:
                 client = self._ensure_client()
-                png = client.simGetImage(cam_id, 0, vehicle_name='Drone1')
-                if not png or len(png) < 24 or not png.startswith(b'\x89PNG'):
-                    raise CameraUnavailableError('AirSim returned invalid PNG')
-                info = client.simGetCameraInfo(cam_id, vehicle_name='Drone1')
+                if is_ext:
+                    png = client.simGetImage(cam_id, 0, vehicle_name='', external=True)
+                    if not png or len(png) < 24 or not png.startswith(b'\x89PNG'):
+                        raise CameraUnavailableError('AirSim returned invalid PNG')
+                    info = client.simGetCameraInfo(cam_id, vehicle_name='', external=True)
+                else:
+                    png = client.simGetImage(cam_id, 0, vehicle_name='Drone1')
+                    if not png or len(png) < 24 or not png.startswith(b'\x89PNG'):
+                        raise CameraUnavailableError('AirSim returned invalid PNG')
+                    info = client.simGetCameraInfo(cam_id, vehicle_name='Drone1')
                 kin = client.simGetGroundTruthKinematics(vehicle_name='Drone1')
             except CameraUnavailableError:
                 raise

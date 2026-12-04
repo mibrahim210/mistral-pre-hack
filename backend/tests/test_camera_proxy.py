@@ -75,6 +75,12 @@ def test_camera_proxy_forwards_png_and_meta_header(monkeypatch, main_mod):
     assert r2.headers["x-frame-meta"] == meta
     assert r2.headers["access-control-expose-headers"] == "X-Frame-Meta"
 
+    r3 = asyncio.run(main.drone_camera_frame("overview"))
+    assert r3.media_type == "image/png"
+    assert r3.body == png
+    assert captured["url"] == "http://host.docker.internal:8700/camera/overview/frame"
+    assert r3.headers["x-frame-meta"] == meta
+
 
 def test_camera_proxy_bridge_down_returns_503_without_token(monkeypatch, main_mod):
     main = main_mod

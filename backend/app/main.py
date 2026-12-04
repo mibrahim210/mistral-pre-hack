@@ -363,7 +363,7 @@ async def _proxy_camera(name: str, with_meta: bool):
     cfg = get_settings()
     if cfg.drone_mode == "fake":
         raise HTTPException(404, "no simulator in fake mode")
-    if name not in ("chase", "front"):
+    if name not in ("overview", "chase", "front"):
         raise HTTPException(404, f"unknown camera {name}")
     suffix = f"/camera/{name}/frame" if with_meta else f"/camera/{name}"
     url = cfg.drone_bridge_url.rstrip("/") + suffix

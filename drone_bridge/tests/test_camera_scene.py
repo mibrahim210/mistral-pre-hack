@@ -22,18 +22,18 @@ class FakeAirSimClient:
         self.image_calls = []
         self.client = SimpleNamespace(close=lambda: None)
 
-    def simGetImage(self, cam_id, image_type, vehicle_name="Drone1"):
+    def simGetImage(self, cam_id, image_type, vehicle_name="Drone1", external=False):
         if self.fail:
             raise ConnectionError("AirSim unreachable")
-        self.image_calls.append((cam_id, image_type, vehicle_name))
-        return _fake_png(960, 540) if cam_id == "chase" else _fake_png(640, 360)
+        self.image_calls.append((cam_id, image_type, vehicle_name, external))
+        return _fake_png(960, 540) if cam_id in ("chase", "overview") else _fake_png(640, 360)
 
-    def simGetCameraInfo(self, cam_id, vehicle_name="Drone1"):
+    def simGetCameraInfo(self, cam_id, vehicle_name="Drone1", external=False):
         return SimpleNamespace(
-            fov=90.0,
+            fov=72.0 if cam_id == "overview" else 90.0,
             pose=SimpleNamespace(
-                position=SimpleNamespace(x_val=-12.0, y_val=0.0, z_val=-25.0),
-                orientation=SimpleNamespace(w_val=0.984808, x_val=0.0, y_val=-0.173648, z_val=0.0),
+                position=SimpleNamespace(x_val=-50.0 if cam_id == "overview" else -12.0, y_val=26.0 if cam_id == "overview" else 0.0, z_val=-48.0 if cam_id == "overview" else -25.0),
+                orientation=SimpleNamespace(w_val=0.954, x_val=-0.0405, y_val=-0.2556, z_val=-0.1511),
             ),
         )
 
@@ -254,3 +254,23 @@ def test_corridor_drawn_at_ground_plus_30cm_and_trace_thickness_halved():
     assert pts["corridor_a"][2] == pytest.approx(2.2)
     assert pts["corridor_b"][2] == pytest.approx(2.2)
     assert AirSimTruth.TRACE_THICKNESS == 10
+
+
+def test_overview_camera_external_and_scene_in_state(tmp_path):
+    fake_client = FakeAirSimClient()
+    cam = AirSimCamera(client_factory=lambda: fake_client, min_interval_s=0.0)
+    link = SceneFakeLink()
+    truth = SceneFakeTruth()
+    app = create_app(link=link, truth=truth, token="tok", log_dir=tmp_path, step_period=0.01, camera=cam)
+    with TestClient(app, headers={"X-Bridge-Token": "tok"}) as c:
+        r = c.get("/camera/overview/frame")
+        assert r.status_code == 200
+        assert r.content.startswith(b"\x89PNG")
+        meta = json.loads(r.headers["x-frame-meta"])
+        assert meta["width"] == 960 and meta["height"] == 540
+        assert meta["fov_deg"] == 72.0
+        assert meta["camera"]["position"] == [-50.0, 26.0, -48.0]
+        assert ("overview", 0, "", True) in fake_client.image_calls
+        st = c.get("/state").json()
+        assert "scene" in st
+        assert st["scene"]["first_boot_home_ned"] == [0.0, 0.0, -20.0]

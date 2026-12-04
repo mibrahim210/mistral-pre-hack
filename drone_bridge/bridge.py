@@ -70,6 +70,7 @@ class Service:
         self.scene_tod = str(cfg.get('tod', 'on')).strip().lower() not in ('off', '0', 'false', 'no')
         self.stability_flags = dict(traces=cfg.get('traces', 'on'), serialize=cfg.get('serialize', 'off'))
         self.hover_ned = None
+        self.first_boot_home_ned = None
         self.op = threading.RLock()
         self.ramp_lock = threading.Lock()
         self.ramp_stop = threading.Event()
@@ -92,10 +93,16 @@ class Service:
         self.ensure()
         s = self.link.snapshot()
         t = self.truth.snapshot()
+        if self.first_boot_home_ned is None and isinstance(t.get('true_ned'), list) and len(t['true_ned']) == 3:
+            self.first_boot_home_ned = list(t['true_ned'])
+        sp = self.truth.scene_points() if hasattr(self.truth, 'scene_points') else {}
         return {k:s[k] for k in ('sitl_ok','mode','armed','relative_alt_m','rc3_override','last_statustext','telemetry_age_s')} | t | dict(
             glitch_m=self.glitch_m,disturbance_active=self.active,disturbance_error=self.ramp_error,
             heartbeat_age_s=s.get('heartbeat_age_s', s.get('telemetry_age_s')),
-            pending_restore=self.original is not None, stability_flags=self.stability_flags)
+            pending_restore=self.original is not None, stability_flags=self.stability_flags,
+            scene=dict(corridor_a=sp.get('corridor_a'), corridor_b=sp.get('corridor_b'),
+                       ew_center=sp.get('ew_center'), ew_radius_m=sp.get('ew_radius_m'),
+                       hover_ned=self.hover_ned, first_boot_home_ned=self.first_boot_home_ned))
 
     def mode(self, mode, proposal_id):
         with self.op:
