@@ -67,8 +67,7 @@ if (Test-Path $overviewCfg) {
 
 # 4. Start fresh simulator supervisor (--fps 20)
 Write-Output "Starting fresh simulator supervisor (--fps 20)..."
-$supScript = Join-Path $root 'm8_out\verify_simulator.py'
-Start-Process -FilePath $py -ArgumentList "-u", $supScript, "--fps", "20" -WorkingDirectory $root -WindowStyle Minimized
+Start-Process -FilePath $py -ArgumentList "-u", "m8_out/verify_simulator.py", "--fps", "20" -WorkingDirectory $root -WindowStyle Minimized
 
 # 5. Wait for bridge sitl_ok + EKF3 GPS lock
 Write-Output "Waiting for AirSim, SITL, bridge, and EKF3 GPS lock..."

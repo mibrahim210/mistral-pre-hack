@@ -120,7 +120,7 @@ async function mockBridgeBase(page: import("@playwright/test").Page) {
 test("3D camera swaps without blanking, pins pills at projected pixels, toggles layers, and shows tooltip", async ({ page }) => {
   await mockBridgeBase(page);
   let frameCount = 0;
-  await page.route(`${API}/drone/camera/{overview,chase}/frame`, (route) => {
+  await page.route(`${API}/drone/camera/*/frame`, (route) => {
     frameCount += 1;
     route.fulfill({
       status: 200,
@@ -192,7 +192,7 @@ test("point behind camera renders no pill", async ({ page }) => {
       corridor_b: [-20, 0, -20],
     },
   };
-  await page.route(`${API}/drone/camera/chase/frame`, (route) =>
+  await page.route(`${API}/drone/camera/*/frame`, (route) =>
     route.fulfill({
       status: 200,
       contentType: "image/png",
@@ -216,7 +216,7 @@ test("point behind camera renders no pill", async ({ page }) => {
 
 test("3 failed frames switch automatically to Track view with camera unavailable notice", async ({ page }) => {
   await mockBridgeBase(page);
-  await page.route(`${API}/drone/camera/chase/frame`, (route) =>
+  await page.route(`${API}/drone/camera/*/frame`, (route) =>
     route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "down" }) })
   );
   await page.route(`${API}/drone/camera/front`, (route) =>
@@ -268,7 +268,7 @@ test("colliding pills (two dots 10 px apart + EW pill on top) never intersect an
     separation_m: 0.2,
     disturbance_active: true,
   };
-  await page.route(`${API}/drone/camera/chase/frame`, (route) =>
+  await page.route(`${API}/drone/camera/*/frame`, (route) =>
     route.fulfill({
       status: 200,
       contentType: "image/png",

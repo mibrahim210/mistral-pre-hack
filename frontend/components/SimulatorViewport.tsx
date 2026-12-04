@@ -345,13 +345,7 @@ export function SimulatorViewport({
             .map((pt) => projectNedToPixelRaw(pt, cam))
             .filter((p): p is NonNullable<typeof p> => p !== null)
         : [];
-    const pCorridor =
-      projectNedToPixel(corridorB, cam) ??
-      (corridorPolyline.length > 0
-        ? corridorPolyline.find(
-            (p) => p.u >= 20 && p.u <= m.width - 20 && p.v >= 20 && p.v <= m.height - 20
-          ) ?? null
-        : null);
+    const pCorridor = projectNedToPixel(corridorB, cam);
 
     const ewCenter = m.points.ew_center ?? droneState?.scene?.ew_center ?? null;
     const ewRadius = m.points.ew_radius_m ?? droneState?.scene?.ew_radius_m ?? 25.0;

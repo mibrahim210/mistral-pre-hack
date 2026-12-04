@@ -56,9 +56,9 @@ try {
 
 # 3. /runs/current = no replay
 try {
-  $cur = Invoke-RestMethod -Uri "http://localhost:8000/runs/current" -TimeoutSec 5
-  $noReplay = ($null -eq $cur) -or ($cur -eq 'null')
-  $detail = if ($noReplay) { 'no active replay' } else { "active run_id=$($cur.run_id)" }
+  $cur = Invoke-RestMethod -Uri "http://127.0.0.1:8000/runs/current" -TimeoutSec 5
+  $noReplay = ($null -eq $cur) -or ($cur -eq 'null') -or ($cur.status -ne 'running')
+  $detail = if ($noReplay) { if ($cur -and $cur.run_id) { "last run $($cur.run_id) status=$($cur.status)" } else { 'no active replay' } } else { "active run_id=$($cur.run_id)" }
   Check "No active replay (/runs/current)" $noReplay $detail
 } catch {
   Check "No active replay (/runs/current)" $false "request failed"

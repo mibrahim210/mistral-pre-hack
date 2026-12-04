@@ -62,11 +62,11 @@ p.write_text(text,encoding='utf-8')
 2. Check simulation network addresses with `wsl -d Ubuntu-22.04 -- ip route show default` and `wsl -d Ubuntu-22.04 -- hostname -I`. This verification found Windows gateway `172.17.240.1` and WSL `172.17.244.191`. They must match the camera settings' `LocalHostIp`/`UdpIp`; NAT addresses can change after WSL restarts. Use the existing camera profile:
 
    ```powershell
-   Copy-Item -LiteralPath m4_out/settings-mode-a-camera.json `
+   Copy-Item -LiteralPath m4_out/settings-mode-a-overview.json `
        -Destination "$env:USERPROFILE/Documents/AirSim/settings.json"
    ```
 
-   Preserve the existing settings backup. The profile includes chase 960×540 / 90° and front 640×360 / pitch -35°. Do not replace it with the older front-pitch-0 profile described in the M8b-only notes.
+   Preserve the existing settings backup (`settings-mode-a-camera.json` remains untouched). The M8u overview profile adds the fixed world-space `ExternalCameras.overview` (`X=-50, Y=26, Z=-48, Pitch=-30, Yaw=-18, FOV=72`) alongside chase 960×540 / 90° and front 640×360 / pitch -35°. Use `.\scripts\restart-sim.ps1` between runs whenever home drift exceeds 3 m (also called automatically by `.\scripts\between-runs.ps1`).
 
 3. In a separate PowerShell terminal, start the simulator supervisor:
 
@@ -99,7 +99,7 @@ p.write_text(text,encoding='utf-8')
 
 ## Browser and recording
 
-Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header. Return to Mission Control, set browser zoom to **80%**, press **F11**, and keep one console tab open. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
+Open `http://localhost:3000/system`; sign in with the configured operator name/token before recording. Confirm the operator name appears in the header and the **Chime** toggle is ON. Return to Mission Control, verify the viewport defaults to **Overview** (`Overview / Chase / Track` selector) with SVG corridor/EW/reticle overlays and bottom-right `ONBOARD CAM`, set browser zoom to **80%**, press **F11**, and keep one console tab open. Never record the token-entry screen. Verify the camera is live, the front inset renders, and the connection indicator says Live. Do not treat a frozen last frame or Track fallback as a healthy camera.
 
 Use OBS with a dedicated scene/profile (`M8Verify`): capture the console window, output 1920×1080 at 30 FPS, H.264 NVENC (`RecEncoder=nvenc` -> `obs_nvenc_h264_tex` on RTX 3070 Laptop GPU, NVENC 13.0), single-pass, look-ahead off, MKV/MP4 recording. Launch OBS with `--disable-shutdown-check` (and clear any stale `%APPDATA%\obs-studio\.sentinel\*` file) so Safe Mode dialogs do not block startup. Verified 60.14 s 1080p30 NVENC recording with the live simulator running: `2.83 MB` (`hybrid_mp4`), `29.1 FPS` mean, **`1.77%` mean (`4.80%` max) OBS CPU usage**, `31/1615` (`1.92%`) skipped encode frames. Disable unused capture/browser sources and preview if headroom is tight.
 

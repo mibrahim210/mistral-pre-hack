@@ -111,6 +111,7 @@ async function api(endpoint, data, bridge = false) {
               await page.getByTestId('proposal-status-badge').filter({ hasText: 'Mode observed' }).waitFor();
               await page.screenshot({ path: path.join(out, 'ui-live-mode-observed.png') });
             }
+            await page.getByRole('button', { name: 'Close' }).click().catch(() => undefined);
           } else decision = await api(`/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}`, {});
           console.log('Decision', label, proposal.id, decision.state);
           await shot('decided');

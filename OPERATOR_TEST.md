@@ -8,8 +8,8 @@
    ```powershell
    .\scripts\preflight.ps1
    ```
-3. Open `http://localhost:3000` and **sign in** with your operator name and `OPERATOR_TOKEN` (from `.env`).
-4. Confirm the 3D viewport shows the live AirSim chase camera (`LOITER`, `~20 m` altitude, green corridor visible).
+3. Open `http://localhost:3000` and **sign in** with your operator name and `OPERATOR_TOKEN` (from `.env`). Keep the header **Chime** toggle ON (default) so you hear a short tone when a proposal arrives.
+4. Confirm the main viewport defaults to **`Overview`** (selector **`Overview / Chase / Track`**) showing the high-angle park view with the green+white-dashed corridor, hollow **`DRONE`** reticle, and `ONBOARD CAM` bottom-right.
 
 ---
 
@@ -18,8 +18,12 @@
 2. **Expected timeline (real S4 measurements):**
    - **`~0:58`** — `baseline` event appears; Timestral forecasting begins (every 5 s).
    - **`~4:07`** — `alert_raised` appears; status shows **`drafting`** while Mistral Large 4 generates the proposal.
-   - **`~4:15 – 4:19`** (`7.8 – 12.1 s` after alert) — Proposal card appears (**Action: `ALT_HOLD`**, **TTL: `30 s`**).
-   - **Real operator window:** The proposal typically arrives **`6 – 12 s` before simulated GPS drift starts** (`08:20:51` GPS). You have **`~6 – 12 s`** to click **Approve → Confirm** to switch modes *before* drift begins (and up to `30 s` before TTL expiry).
+   - **`~4:15 – 4:19`** (`7.8 – 12.1 s` after alert) — Proposal arrives with **4 attention cues**:
+     1. Top viewport banner **`DECISION REQUIRED: ALT_HOLD · 24 s`** with a **`Review proposal`** button (scrolls/focuses the card; never auto-approves).
+     2. Proposal card pulsing border + live countdown **`Decision required · expires in 24 s`** (turns red in the last `10 s`).
+     3. Browser tab title flashes **`(!) Decision required`**.
+     4. Short notification chime (if header **Chime** is ON).
+   - **Real operator window:** The proposal typically arrives **`6 – 12 s` before simulated GPS drift starts** (`08:20:51` GPS). You have **`~6 – 12 s`** to click **Approve → Confirm** to switch modes *before* drift begins (and up to `30 s` before TTL expiry). If it expires, the card shows **`Expired - no command sent (fail-safe)`**.
 3. Click **Approve** on the proposal card.
 4. In the confirmation modal, verify:
    - **Proposal ID** matches the card (`prop-...`).
@@ -33,12 +37,17 @@
 
 ---
 
-## 2. Between Runs (Reset & Re-prepare)
+## 2. Between Runs (Reset, Home-Drift Check & Re-prepare)
 Run the automated between-runs helper and confirm it ends with **`READY FOR OPERATOR`**:
 ```powershell
 .\scripts\between-runs.ps1
 ```
-*(Stops any active replay → bridge `/reset` → waits for disarm → `/prepare` to 20 m `LOITER` → reruns `preflight.ps1`.)*
+*(Stops any active replay → bridge `/reset` → waits for disarm → checks home drift `<= 3 m` from first-boot origin and automatically calls `.\scripts\restart-sim.ps1` if drifted → `/prepare` to 20 m `LOITER` → reruns `preflight.ps1` including overview scene-visibility check.)*
+
+To force a fresh origin and clean lighting manually at any time:
+```powershell
+.\scripts\restart-sim.ps1
+```
 
 ---
 
