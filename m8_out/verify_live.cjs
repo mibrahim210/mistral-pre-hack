@@ -3,7 +3,10 @@ const path = require('path');
 const cp = require('child_process');
 const { chromium } = require('../frontend/node_modules/playwright');
 const root = path.resolve(__dirname, '..');
-const out = __dirname;
+const out = process.env.M8_VERIFY_OUT || __dirname;
+fs.mkdirSync(out, { recursive: true });
+const samplerOnly = process.argv.includes('--sampler-only');
+const ui = process.argv.includes('--ui');
 const API = 'http://localhost:8000';
 // Credentials remain in memory; no request traces, videos, or headers are logged.
 const cfg = Object.fromEntries(fs.readFileSync(path.join(root, '.env'), 'utf8')
@@ -37,14 +40,16 @@ async function api(endpoint, data, bridge = false) {
   save(label, 'hover.json', prepared.state);
   let browser, sampler, run;
   try {
+    let page;
+    let cameraFailures = 0, cameraResponses = 0, wsClosed = 0, wsOpened = 0;
+    if (!samplerOnly) {
     browser = await chromium.launch({ headless: false, args: ['--start-maximized'] });
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     await context.addInitScript(({ token }) => {
       sessionStorage.setItem('forewarn_operator_name', 'independent-verifier');
       sessionStorage.setItem('forewarn_operator_token', token);
     }, { token: cfg.OPERATOR_TOKEN });
-    const page = await context.newPage();
-    let cameraFailures = 0, cameraResponses = 0, wsClosed = 0, wsOpened = 0;
+    page = await context.newPage();
     page.on('response', r => { if (r.url().includes('/drone/camera/')) { cameraResponses++; if (!r.ok()) cameraFailures++; } });
     page.on('requestfailed', r => { if (r.url().includes('/drone/camera/')) cameraFailures++; });
     page.on('websocket', ws => { wsOpened++; ws.on('close', () => wsClosed++); });
@@ -55,9 +60,11 @@ async function api(endpoint, data, bridge = false) {
     const shot = name => page.screenshot({ path: artifact(label, name + '.png'), timeout: 5000 }).catch(() => undefined);
     await page.locator('img[alt*="AirSim"]').first().waitFor({ timeout: 15000 });
     await shot('before');
+    }
+    const shot = name => page ? page.screenshot({ path: artifact(label, name + '.png'), timeout: 5000 }).catch(() => undefined) : Promise.resolve();
     const samplerLog = fs.openSync(artifact(label, 'sampler.log'), 'w');
     sampler = cp.spawn(path.join(root, '.venv-airsim/Scripts/python.exe'),
-      [path.join(out, 'verify_sampler.py'), label],
+      [path.join(__dirname, 'verify_sampler.py'), label],
       { cwd: root, detached: true, stdio: ['ignore', samplerLog, samplerLog] });
     fs.closeSync(samplerLog);
     // The independent sampler must be alive before replay start.
@@ -67,9 +74,14 @@ async function api(endpoint, data, bridge = false) {
     run = await api('/runs', { scenario_id: '2.1.2', speed: 1, start: scenario.data_start });
     save(label, 'run.json', run);
     console.log('Started', label, run.run_id);
-    let decision, drift, drafting = false, draftingShot;
+    let decision, drift, drafting = false, draftingShot, stateFailures = 0;
     const deadline = Date.now() + 650000;
     while (Date.now() < deadline) {
+      try {
+        const live = await api('/drone/state');
+        stateFailures = live.sitl_ok && Array.isArray(live.true_ned) ? 0 : stateFailures + 1;
+      } catch { stateFailures++; }
+      if (stateFailures >= 3) throw Error('Soak failed: live simulator state unavailable');
       let events;
       try { events = await api(`/runs/${run.run_id}/events`); }
       catch { await wait(500); continue; } // Only reads are retried; decisions never are.
@@ -80,7 +92,26 @@ async function api(endpoint, data, bridge = false) {
         catch { await wait(500); continue; }
         const proposal = proposals.find(p => p.state === 'proposed');
         if (proposal) {
-          decision = await api(`/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}`, {});
+          if (ui) {
+            if (!page) throw Error('UI mode requires the console browser');
+            await page.getByTestId(label === 'A' ? 'btn-approve' : 'btn-reject').waitFor();
+            if (label === 'A') await page.screenshot({ path: path.join(out, 'ui-live-pending.png') });
+            await page.getByTestId(label === 'A' ? 'btn-approve' : 'btn-reject').click();
+            await page.getByTestId('approval-modal').waitFor();
+            const modalId = (await page.getByTestId('modal-proposal-id').textContent()).trim();
+            if (modalId !== proposal.id) throw Error('Modal proposal ID mismatch');
+            if (label === 'A') await page.screenshot({ path: path.join(out, 'ui-live-modal.png') });
+            const answered = page.waitForResponse(r => r.url() === `${API}/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}` && r.request().method() === 'POST');
+            await page.getByTestId('btn-modal-confirm').click();
+            const answer = await answered;
+            if (!answer.ok()) throw Error('UI decision refused');
+            decision = await answer.json();
+            await page.screenshot({ path: path.join(out, label === 'A' ? 'ui-live-approved.png' : 'ui-live-rejected.png') });
+            if (label === 'A') {
+              await page.getByTestId('proposal-status-badge').filter({ hasText: 'Mode observed' }).waitFor();
+              await page.screenshot({ path: path.join(out, 'ui-live-mode-observed.png') });
+            }
+          } else decision = await api(`/proposals/${proposal.id}/${label === 'A' ? 'approve' : 'reject'}`, {});
           console.log('Decision', label, proposal.id, decision.state);
           await shot('decided');
         }
@@ -101,6 +132,7 @@ async function api(endpoint, data, bridge = false) {
     if (!drift || !decision) throw Error('Incomplete decision/drift evidence');
   } finally {
     // Preserve evidence and attempt normal cleanup even after a camera/read failure.
+    fs.writeFileSync(artifact(label, 'cancel.json'), JSON.stringify({ stopped: true }));
     if (run) await api(`/runs/${run.run_id}/stop`, {}).catch(() => undefined);
     await api('/reset', {}, true).then(result => save(label, 'reset.json', result))
       .catch(() => save(label, 'reset.json', { ok: false, error: 'Normal reset failed; retain bridge state and recover identity' }));

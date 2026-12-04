@@ -1,4 +1,5 @@
-﻿import ctypes,time,pathlib,subprocess,socket,json,os,urllib.request
+﻿import ctypes,time,pathlib,subprocess,socket,json,os,urllib.request,argparse
+parser=argparse.ArgumentParser();parser.add_argument('--fps',type=int,choices=[20,30],default=30);args=parser.parse_args()
 R=pathlib.Path(__file__).resolve().parents[1]; os.chdir(R)
 marker=R/'m8_out/verify-stop'
 if marker.exists():marker.unlink()
@@ -7,7 +8,7 @@ if not lease: raise RuntimeError('sleep lease failed')
 (R/'m8_out/verify-lease.json').write_text(json.dumps({'pid':os.getpid(),'active':True}))
 ps=[]
 def start(args,name):
- f=open(R/('m8_out/verify-'+name+'.log'),'w'); p=subprocess.Popen(args,stdout=f,stderr=f,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP); ps.append(p); return p
+ f=open(R/('m8_out/verify-'+name+'.log'),'w'); p=subprocess.Popen(args,stdout=f,stderr=f,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP); ps.append(p); (R/'m8_out/verify-processes.json').write_text(json.dumps({str(x.pid):x.poll() for x in ps})); return p
 def waitport(port,timeout):
  t=time.monotonic()+timeout
  while time.monotonic()<t:
@@ -16,9 +17,9 @@ def waitport(port,timeout):
   except OSError: time.sleep(1)
  raise RuntimeError('port not ready '+str(port))
 try:
- air=start([r'C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor\AbandonedPark.exe','-windowed','-ResX=960','-ResY=900','-ExecCmds=t.MaxFPS 30,r.SetRes 960x900w'],'airsim')
+ air=start([r'C:\Users\mdibr\Downloads\M4-AirSim-v1.8.1-windows\AbandonedPark\WindowsNoEditor\AbandonedPark.exe','-windowed','-ResX=960','-ResY=900',f'-ExecCmds=t.MaxFPS {args.fps},r.SetRes 960x900w'],'airsim')
  waitport(41451,120); print('AirSim RPC ready; sleep lease held',flush=True)
- sitl=start(['wsl','-d','Ubuntu-22.04','-u','ardu','--','bash','/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh'],'sitl')
+ sitl=start(['wsl','-d','Ubuntu-22.04','-u','ardu','--','env','PYTHONUNBUFFERED=1','bash','/mnt/c/Users/mdibr/Desktop/French Defense Project/Mistral ClickHouse/mistral-pre-hack/m4_out/launch_mode_a.sh'],'sitl')
  time.sleep(25)
  bridge=start([str(R/'.venv-airsim/Scripts/python.exe'),'-m','drone_bridge.bridge'],'bridge')
  waitport(8700,30)

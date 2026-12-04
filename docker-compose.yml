@@ -10,6 +10,9 @@ name: forewarn
 services:
   clickhouse:
     restart: unless-stopped
+    cpus: 1.0
+    cpu_period: 100000
+    cpu_quota: 100000
     image: clickhouse/clickhouse-server:latest
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
@@ -30,6 +33,9 @@ services:
 
   backend:
     restart: unless-stopped
+    cpus: 2.0
+    cpu_period: 100000
+    cpu_quota: 200000
     build: ./backend
     env_file: .env
     environment:

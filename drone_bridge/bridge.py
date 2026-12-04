@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from starlette.responses import JSONResponse, Response
 
 from .mav import (
-    AirSimCamera, AirSimTruth, CAMERA_MAP, CameraUnavailableError, GLITCH,
+    AirSimCamera, AirSimTruth, AirSimTransport, CAMERA_MAP, CameraUnavailableError, GLITCH,
     IdentityError, MavLink, OperationError, degrees_for_metres,
 )
 
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _ENV_KEYS = (
     'BRIDGE_TOKEN', 'BRIDGE_HOST', 'BRIDGE_PORT',
     'BRIDGE_SCENE_YAW_DEG', 'BRIDGE_SCENE_FOG', 'BRIDGE_SCENE_DUST', 'BRIDGE_SCENE_TOD',
+    'BRIDGE_SCENE_TRACES', 'BRIDGE_AIRSIM_SERIALIZE',
 )
 
 
@@ -67,6 +68,7 @@ class Service:
         self.scene_fog = float(cfg.get('fog', 0.08))
         self.scene_dust = float(cfg.get('dust', 0.05))
         self.scene_tod = str(cfg.get('tod', 'on')).strip().lower() not in ('off', '0', 'false', 'no')
+        self.stability_flags = dict(traces=cfg.get('traces', 'on'), serialize=cfg.get('serialize', 'off'))
         self.hover_ned = None
         self.op = threading.RLock()
         self.ramp_lock = threading.Lock()
@@ -91,7 +93,9 @@ class Service:
         s = self.link.snapshot()
         t = self.truth.snapshot()
         return {k:s[k] for k in ('sitl_ok','mode','armed','relative_alt_m','rc3_override','last_statustext','telemetry_age_s')} | t | dict(
-            glitch_m=self.glitch_m,disturbance_active=self.active,disturbance_error=self.ramp_error)
+            glitch_m=self.glitch_m,disturbance_active=self.active,disturbance_error=self.ramp_error,
+            heartbeat_age_s=s.get('heartbeat_age_s', s.get('telemetry_age_s')),
+            pending_restore=self.original is not None, stability_flags=self.stability_flags)
 
     def mode(self, mode, proposal_id):
         with self.op:
@@ -343,15 +347,21 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1, c
         directory = Path(log_dir or ROOT/'logs')
         audit = Audit(directory,key)
         live = link if link is not None else MavLink(audit)
-        sensing = truth if truth is not None else AirSimTruth(live)
         scfg = scene_cfg if scene_cfg is not None else {
             'yaw_deg': config.get('BRIDGE_SCENE_YAW_DEG', 0),
             'fog': config.get('BRIDGE_SCENE_FOG', 0.08),
             'dust': config.get('BRIDGE_SCENE_DUST', 0.05),
             'tod': config.get('BRIDGE_SCENE_TOD', 'on'),
+            'traces': config.get('BRIDGE_SCENE_TRACES', 'on'),
+            'serialize': config.get('BRIDGE_AIRSIM_SERIALIZE', 'off'),
         }
+        if scfg.get('serialize', 'off') not in ('on', 'off'):
+            raise ValueError('BRIDGE_AIRSIM_SERIALIZE must be on or off')
+        transport = AirSimTransport(scfg.get('serialize', 'off') == 'on', audit)
+        sensing = truth if truth is not None else AirSimTruth(live, transport, scfg.get('traces', 'on'))
+        imaging = camera if camera is not None else AirSimCamera(transport=transport)
         app.state.token, app.state.audit = key,audit
-        app.state.service = Service(live,sensing,audit,directory,step_period,camera=camera,scene_cfg=scfg)
+        app.state.service = Service(live,sensing,audit,directory,step_period,camera=imaging,scene_cfg=scfg)
         live.start()
         sensing.start()
         try:

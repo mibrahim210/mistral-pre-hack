@@ -4,11 +4,51 @@ import math
 import struct
 import threading
 import time
+import itertools
+from contextlib import nullcontext
 from collections import deque
 
 
 GLITCH = 'SIM_GPS1_GLTCH_X'
 CAMERA_MAP = {'chase': 'chase', 'front': '0'}
+
+
+class AirSimTransport:
+    """Optional shared RPC serialization; method-only forensic audit, never arguments."""
+    def __init__(self, serialize=False, audit=lambda **kw: None):
+        self.serialize = bool(serialize)
+        self.lock = threading.RLock()
+        self.audit = audit
+        self.ids = itertools.count(1)
+
+    def wrap(self, client, role):
+        transport = self
+
+        class Client:
+            def __getattr__(self, name):
+                value = getattr(client, name)
+                if not callable(value):
+                    return value
+
+                def invoke(*args, **kwargs):
+                    with transport.lock if transport.serialize else nullcontext():
+                        ident = next(transport.ids)
+                        start = time.perf_counter()
+                        points = len(args[0]) if name == 'simPlotLineStrip' and args else None
+                        transport.audit(event='airsim_rpc_begin', rpc_id=ident, role=role,
+                                        method=name, points=points)
+                        outcome = 'ok'
+                        try:
+                            return value(*args, **kwargs)
+                        except Exception as exc:
+                            outcome = type(exc).__name__
+                            raise
+                        finally:
+                            transport.audit(event='airsim_rpc_end', rpc_id=ident, role=role,
+                                            method=name, outcome=outcome,
+                                            duration_ms=(time.perf_counter()-start)*1000)
+                return invoke
+        return Client()
 
 
 class IdentityError(RuntimeError):
@@ -130,6 +170,7 @@ class MavLink:
                 relative_alt_m=g[1].relative_alt/1000 if g else None,
                 lat=g[1].lat/1e7 if g else None, lon=g[1].lon/1e7 if g else None,
                 heading_deg=hdg/100.0 if hdg != 65535 else None,
+                heartbeat_age_s=now-h[0] if h else None,
                 telemetry_age_s=max(now-h[0],now-g[0]) if h and g else None,
                 rc3_override=self.rc3_override, last_statustext=list(self.status))
 
@@ -258,8 +299,13 @@ class MavLink:
 
 class AirSimTruth:
     """All AirSim RPCs live on this one thread; never used for flight control."""
-    def __init__(self, link):
+    def __init__(self, link, transport=None, traces='on'):
         self.link = link
+        if traces not in ('on', 'throttled', 'off'):
+            raise ValueError('BRIDGE_SCENE_TRACES must be on, throttled or off')
+        self.transport = transport or AirSimTransport()
+        self.traces_mode = traces
+        self._last_trace_redraw = float('-inf')
         self.stop_event, self.flush_event = threading.Event(), threading.Event()
         self.wake_event = threading.Event()
         self.lock = threading.Lock()
@@ -270,7 +316,7 @@ class AirSimTruth:
         self.ew_center = None
         self.ew_radius_m = None
         self._scene_ops = deque()
-        self._traces = deque(maxlen=500)
+        self._traces = deque(maxlen=60 if traces == 'throttled' else 500)
         self.thread = threading.Thread(target=self._run,name='airsim-truth',daemon=True)
 
     def start(self):
@@ -370,10 +416,13 @@ class AirSimTruth:
             elif kind == 'ew_ring':
                 self._plot_ew_ring(client, airsim, op[1], op[2])
             elif kind == 'clear_ew_ring':
+                if self.traces_mode == 'throttled':
+                    # The bounded scene is replaced by the next <=1 Hz redraw.
+                    continue
                 client.simFlushPersistentMarkers()
                 if corridor[0] and corridor[1]:
                     self._plot_corridor(client, airsim, corridor[0], corridor[1])
-                for t0, t1, r0, r1 in traces:
+                for t0, t1, r0, r1 in traces if self.traces_mode == 'on' else ():
                     client.simPlotLineStrip([airsim.Vector3r(*t0), airsim.Vector3r(*t1)],
                                             [1, 0, 0, 1], self.TRACE_THICKNESS, is_persistent=True)
                     client.simPlotLineStrip([airsim.Vector3r(*r0), airsim.Vector3r(*r1)],
@@ -392,6 +441,36 @@ class AirSimTruth:
                 client.simSetTimeOfDay(False)
                 client.simFlushPersistentMarkers()
 
+    def _render_traces(self, client, airsim, previous, true, reported):
+        if self.traces_mode == 'off':
+            return
+        if previous:
+            if self.traces_mode == 'on':
+                client.simPlotLineStrip([airsim.Vector3r(*previous[0]), airsim.Vector3r(*true)],
+                                       [1, 0, 0, 1], self.TRACE_THICKNESS, is_persistent=True)
+                client.simPlotLineStrip([airsim.Vector3r(*previous[1]), airsim.Vector3r(*reported)],
+                                       [0, 0.5, 1, 1], self.TRACE_THICKNESS, is_persistent=True)
+            with self.lock:
+                self._traces.append((previous[0], true, previous[1], reported))
+        now = time.perf_counter()
+        if self.traces_mode != 'throttled' or now-self._last_trace_redraw < 1:
+            return
+        self._last_trace_redraw = now
+        with self.lock:
+            traces = list(self._traces)
+            corridor = (self.corridor_a, self.corridor_b)
+            center, radius = self.ew_center, self.ew_radius_m
+        client.simFlushPersistentMarkers()
+        if corridor[0] and corridor[1]:
+            self._plot_corridor(client, airsim, *corridor)
+        if center is not None:
+            self._plot_ew_ring(client, airsim, center, radius)
+        if traces:
+            for first, last, color in [(0, 1, [1, 0, 0, 1]), (2, 3, [0, 0.5, 1, 1])]:
+                points = [airsim.Vector3r(*traces[0][first])]
+                points.extend(airsim.Vector3r(*segment[last]) for segment in traces)
+                client.simPlotLineStrip(points, color, self.TRACE_THICKNESS, is_persistent=True)
+
     def _run(self):
         import airsim
         client = None
@@ -399,13 +478,15 @@ class AirSimTruth:
         while not self.stop_event.is_set():
             try:
                 if client is None:
-                    client = airsim.MultirotorClient(ip='127.0.0.1',port=41451,timeout_value=2)
+                    client = self.transport.wrap(airsim.MultirotorClient(
+                        ip='127.0.0.1',port=41451,timeout_value=2), 'truth')
                     origin = json.loads(client.getSettingsString())['OriginGeopoint']
                     lat, lon = origin['Latitude'],origin['Longitude']
                     if not all(math.isfinite(x) for x in (lat,lon,origin['Altitude'])):
                         raise OperationError('non-finite AirSim OriginGeopoint')
                 s = self.link.snapshot()
-                p = client.simGetGroundTruthKinematics(vehicle_name='Drone1').position
+                kin = client.simGetGroundTruthKinematics(vehicle_name='Drone1')
+                p = kin.position
                 true = [p.x_val,p.y_val,p.z_val]
                 if not all(math.isfinite(x) for x in true):
                     raise OperationError('non-finite ground truth')
@@ -429,18 +510,14 @@ class AirSimTruth:
                     self.flush_event.clear()
                 self._drain_scene_ops(client, airsim)
                 if s['armed'] and reported:
-                    if previous:
-                        client.simPlotLineStrip([airsim.Vector3r(*previous[0]),airsim.Vector3r(*true)],
-                                               [1,0,0,1],self.TRACE_THICKNESS,is_persistent=True)
-                        client.simPlotLineStrip([airsim.Vector3r(*previous[1]),airsim.Vector3r(*reported)],
-                                               [0,0.5,1,1],self.TRACE_THICKNESS,is_persistent=True)
-                        with self.lock:
-                            self._traces.append((previous[0], true, previous[1], reported))
+                    self._render_traces(client, airsim, previous, true, reported)
                     previous = (true,reported)
                 else:
                     previous = None
                 with self.lock:
-                    self.value = (time.perf_counter(),dict(true_ned=true,reported_ned=reported,separation_m=separation))
+                    v = getattr(kin, 'linear_velocity', None)
+                    self.value = (time.perf_counter(),dict(true_ned=true,reported_ned=reported,
+                        separation_m=separation, velocity_ned=[v.x_val, v.y_val, v.z_val] if v is not None else None))
             except Exception:
                 if client is not None:
                     try:
@@ -458,8 +535,9 @@ def _r3(vec):
 
 class AirSimCamera:
     """Dedicated AirSim RPC client for camera PNGs and frame metadata (<= 4 fps/camera)."""
-    def __init__(self, client_factory=None, min_interval_s=0.25):
+    def __init__(self, client_factory=None, min_interval_s=0.25, transport=None):
         self._client_factory = client_factory
+        self.transport = transport or AirSimTransport()
         self._min_interval_s = float(min_interval_s)
         self.lock = threading.Lock()
         self._client = None
@@ -477,10 +555,11 @@ class AirSimCamera:
     def _ensure_client(self):
         if self._client is None:
             if self._client_factory is not None:
-                self._client = self._client_factory()
+                self._client = self.transport.wrap(self._client_factory(), 'camera')
             else:
                 import airsim
-                self._client = airsim.MultirotorClient(ip='127.0.0.1', port=41451, timeout_value=2)
+                self._client = self.transport.wrap(airsim.MultirotorClient(
+                    ip='127.0.0.1', port=41451, timeout_value=2), 'camera')
         return self._client
 
     def get_frame(self, name, service):

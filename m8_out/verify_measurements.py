@@ -1,7 +1,7 @@
 ﻿"""Fail-closed measurement reduction: no null ACKs or incomplete maxima."""
-import csv,json,math,sys,pathlib,statistics
+import csv,json,math,sys,pathlib,statistics,os
 from datetime import datetime,timezone
-OUT=pathlib.Path(__file__).parent
+OUT=pathlib.Path(os.environ.get('M8_VERIFY_OUT',str(pathlib.Path(__file__).parent)))
 
 def utc(s):return datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp()
 def reduce(label):
@@ -55,7 +55,7 @@ def reduce(label):
   if any(e['event'] in ['dispatching','ack_accepted','mode_observed'] for e in events):errors.append('reject run dispatched a command')
   metrics.update(ack_ms='N/A: rejected; no dispatch',observed_ms='N/A: rejected; no dispatch')
  bridge=[]
- for log in sorted((OUT.parent/'logs').glob('bridge-*.jsonl')):
+ for log in sorted(pathlib.Path(os.environ.get('M8_VERIFY_LOGS',str(OUT.parent/'logs'))).glob('bridge-*.jsonl')):
   records=[json.loads(line) for line in log.read_text().splitlines()]
   starts=[i for i,e in enumerate(records) if e.get('event')=='disturbance_started' and e.get('run_id')==metrics['run_id']]
   for start in starts:
