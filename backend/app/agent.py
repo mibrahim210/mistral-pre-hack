@@ -3,8 +3,11 @@
 The model returns the action, suggested type and rationale. Every number shown to the operator
 comes from the backend's evidence record, never from the model.
 """
+import concurrent.futures
+import contextvars
 import json
 import logging
+import threading
 import time
 from typing import Literal
 
@@ -72,7 +75,7 @@ def text_of(content) -> str:
 
 
 @observe(name="mistral.decide", as_type="generation")
-def _call_mistral(evidence: dict) -> str:
+def _call_mistral(evidence: dict, hedge_role: str = "primary", claim_winner=None) -> tuple[Decision | None, str | None, dict]:
     s = get_settings()
     t_init0 = time.perf_counter()
     client = _get_mistral_client(s.mistral_api_key)
@@ -81,12 +84,33 @@ def _call_mistral(evidence: dict) -> str:
                 {"role": "user", "content": "Evidence:" + json.dumps(evidence, default=str, separators=(",", ":"))}]
     max_tokens = int(getattr(s, "agent_max_tokens", 512))
     t_call0 = time.perf_counter()
-    resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
-                                max_tokens=max_tokens,
-                                response_format={"type": "json_object"}, reasoning_effort="low")
-    mistral_call_s = time.perf_counter() - t_call0
-    text = text_of(resp.choices[0].message.content)
-    usage = getattr(resp, "usage", None)
+    text = ""
+    usage = None
+    decision = None
+    error = None
+    is_winner = False
+    try:
+        resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
+                                    max_tokens=max_tokens,
+                                    response_format={"type": "json_object"}, reasoning_effort="low")
+        mistral_call_s = time.perf_counter() - t_call0
+        text = text_of(resp.choices[0].message.content)
+        usage = getattr(resp, "usage", None)
+        t_val0 = time.perf_counter()
+        try:
+            decision = Decision.model_validate_json(text)
+            validate_ms = (time.perf_counter() - t_val0) * 1000.0
+            log.info("agent.validate run_id=%s episode=%s hedge=%s validate_ms=%.3f",
+                     evidence.get("run_id"), evidence.get("episode"), hedge_role, validate_ms)
+            is_winner = claim_winner(hedge_role) if claim_winner is not None else True
+        except ValidationError as exc:
+            log.warning("agent output failed validation (hedge=%s): %s", hedge_role, exc)
+            error = f"invalid agent output: {exc.errors()[:3]}"
+    except Exception as exc:
+        mistral_call_s = time.perf_counter() - t_call0
+        log.exception("agent call failed (hedge=%s)", hedge_role)
+        error = f"agent call failed: {exc}"
+
     prompt_tokens = getattr(usage, "prompt_tokens", None) if usage else None
     output_tokens = getattr(usage, "completion_tokens", None) if usage else None
     reasoning_tokens = (
@@ -94,16 +118,25 @@ def _call_mistral(evidence: dict) -> str:
         or getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
     ) if usage else None
     log.info(
-        "agent.timing run_id=%s episode=%s client_init_ms=%.1f mistral_call_s=%.3f "
+        "agent.timing run_id=%s episode=%s hedge=%s winner=%s client_init_ms=%.1f mistral_call_s=%.3f "
         "prompt_tokens=%s output_tokens=%s reasoning_tokens=%s",
-        evidence.get("run_id"), evidence.get("episode"), client_init_ms, mistral_call_s,
-        prompt_tokens, output_tokens, reasoning_tokens,
+        evidence.get("run_id"), evidence.get("episode"), hedge_role, is_winner,
+        client_init_ms, mistral_call_s, prompt_tokens, output_tokens, reasoning_tokens,
     )
+    gen_meta = {"hedge": hedge_role, "winner": is_winner}
     langfuse.update_current_generation(
         model=s.mistral_model, input=messages, output=text,
         usage_details={"input": getattr(usage, "prompt_tokens", 0),
-                       "output": getattr(usage, "completion_tokens", 0)} if usage else None)
-    return text
+                       "output": getattr(usage, "completion_tokens", 0)} if usage else None,
+        metadata=gen_meta)
+    meta = {
+        "role": hedge_role,
+        "winner": is_winner,
+        "call_s": round(mistral_call_s, 3),
+        "prompt_tokens": prompt_tokens,
+        "output_tokens": output_tokens,
+    }
+    return decision, error, meta
 
 
 def _stub(evidence: dict) -> str:
@@ -114,20 +147,96 @@ def _stub(evidence: dict) -> str:
 
 
 @observe(name="agent.decide")
+def decide_with_meta(evidence: dict, mode: str = "mistral") -> tuple[Decision | None, str | None, dict]:
+    """Return (decision, error, meta). Supports hedged Mistral calls when AGENT_HEDGE=on."""
+    if mode == "stub":
+        try:
+            decision = Decision.model_validate_json(_stub(evidence))
+            langfuse.update_current_span(output=decision.model_dump())
+            return decision, None, {"hedge_fired": False, "winner": "stub"}
+        except Exception as exc:
+            return None, f"agent call failed: {exc}", {"hedge_fired": False, "winner": None}
+
+    s = get_settings()
+    hedge_on = bool(
+        getattr(
+            s,
+            "hedge_enabled",
+            str(getattr(s, "agent_hedge", "off")).strip().lower() not in ("off", "0", "false", "no"),
+        )
+    )
+    hedge_after_s = float(getattr(s, "hedge_after_s", 7.0))
+
+    if not hedge_on or hedge_after_s <= 0:
+        decision, error, meta = _call_mistral(evidence, hedge_role="primary")
+        if decision is not None:
+            langfuse.update_current_span(output=decision.model_dump(), metadata={"hedge_fired": False, "winner": "primary"})
+            return decision, None, {"hedge_fired": False, "winner": "primary", **meta}
+        return None, error, {"hedge_fired": False, "winner": None, **meta}
+
+    win_lock = threading.Lock()
+    winner_box: list[str | None] = [None]
+
+    def claim_winner(role: str) -> bool:
+        with win_lock:
+            if winner_box[0] is None:
+                winner_box[0] = role
+                return True
+            return False
+
+    def submit_attempt(pool: concurrent.futures.ThreadPoolExecutor, role: str):
+        ctx = contextvars.copy_context()
+        return pool.submit(ctx.run, _call_mistral, evidence, role, claim_winner)
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="mistral-hedge")
+    try:
+        f_primary = submit_attempt(pool, "primary")
+        done, _ = concurrent.futures.wait([f_primary], timeout=hedge_after_s)
+        if f_primary in done:
+            dec, err, meta = f_primary.result()
+            if dec is not None:
+                langfuse.update_current_span(
+                    output=dec.model_dump(),
+                    metadata={"hedge_fired": False, "winner": "primary"},
+                )
+                return dec, None, {"hedge_fired": False, "winner": "primary", **meta}
+            # Primary finished early but failed/invalid -> fire one hedge attempt
+            f_hedge = submit_attempt(pool, "hedge")
+            dec2, err2, meta2 = f_hedge.result()
+            if dec2 is not None:
+                langfuse.update_current_span(
+                    output=dec2.model_dump(),
+                    metadata={"hedge_fired": True, "winner": "hedge"},
+                )
+                return dec2, None, {"hedge_fired": True, "winner": "hedge", **meta2}
+            return None, err2 or err, {"hedge_fired": True, "winner": None, **meta2}
+
+        # Primary still pending after hedge_after_s -> fire one identical hedge
+        f_hedge = submit_attempt(pool, "hedge")
+        pending = {f_primary, f_hedge}
+        last_err = None
+        last_meta: dict = {}
+        while pending:
+            done_now, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+            for fut in done_now:
+                dec, err, meta = fut.result()
+                last_meta = meta
+                if dec is not None:
+                    for other in pending:
+                        other.cancel()
+                    wrole = meta.get("role")
+                    langfuse.update_current_span(
+                        output=dec.model_dump(),
+                        metadata={"hedge_fired": True, "winner": wrole},
+                    )
+                    return dec, None, {"hedge_fired": True, "winner": wrole, **meta}
+                last_err = err
+        return None, last_err or "agent call failed", {"hedge_fired": True, "winner": None, **last_meta}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def decide(evidence: dict, mode: str = "mistral") -> tuple[Decision | None, str | None]:
     """Return (decision, error). Invalid model output gives (None, error) and no proposal."""
-    try:
-        text = _stub(evidence) if mode == "stub" else _call_mistral(evidence)
-        t_val0 = time.perf_counter()
-        decision = Decision.model_validate_json(text)
-        validate_ms = (time.perf_counter() - t_val0) * 1000.0
-        log.info("agent.validate run_id=%s episode=%s validate_ms=%.3f",
-                 evidence.get("run_id"), evidence.get("episode"), validate_ms)
-        langfuse.update_current_span(output=decision.model_dump())
-        return decision, None
-    except ValidationError as exc:
-        log.warning("agent output failed validation: %s", exc)
-        return None, f"invalid agent output: {exc.errors()[:3]}"
-    except Exception as exc:
-        log.exception("agent call failed")
-        return None, f"agent call failed: {exc}"
+    decision, error, _ = decide_with_meta(evidence, mode=mode)
+    return decision, error

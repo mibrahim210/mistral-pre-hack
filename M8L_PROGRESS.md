@@ -15,3 +15,7 @@ Phase 1 is strictly **OFFLINE** (no replays, no container restarts, no simulator
 - Added M8L settings in `backend/app/config.py`: `agent_max_tokens=512`, `agent_hedge="on"`, `hedge_after_s=7.0`, `agent_early_draft="on"` (with `hedge_enabled` / `early_draft_enabled` properties).
 - Updated `backend/app/agent.py`: pass `max_tokens=s.agent_max_tokens` (`512`), compact user evidence JSON (`separators=(",", ":")`), and explicit concise-reasoning instruction (`<= 60 words`, `rationale <= 45 words`) while keeping the classification-honesty rule verbatim.
 - Added Step 2 test in `backend/tests/test_m8l_latency.py`.
+
+## Step 3 — Hedged Request (`AGENT_HEDGE`, `HEDGE_AFTER_S=7.0`) (DONE)
+- Implemented hedged Mistral calls in `backend/app/agent.py` (`decide_with_meta` + `decide`): fires one identical second call if primary has not returned a valid `Decision` after `hedge_after_s` (at most 2 calls per alert), takes the first valid response, cancels the other, and records `metadata={"hedge": "primary"|"hedge", "winner": True|False}` on both Langfuse generation spans.
+- Added 4 unit tests in `backend/tests/test_m8l_latency.py` (slow primary -> hedge wins, fast primary -> no hedge, invalid first -> waits for second, both fail -> error).
