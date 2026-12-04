@@ -43,10 +43,9 @@ suggested_type: use 'spoofing' only if capture_suspected is true; use 'jamming' 
 last_60s.no_obs_s_60s >= 10 or last_60s.sats_min_60s <= 4; otherwise 'unknown'. C/N0 level or
 spread alone cannot distinguish them.
 
-Use only the evidence given. Answer with ONE JSON object and nothing else:
-{"interference_detected": bool, "suggested_type": "jamming"|"spoofing"|"unknown",
- "type_confidence": number 0-1 (self-reported, not calibrated), "action": "ALT_HOLD"|"LAND"|"NONE",
- "rationale": "at most 3 short sentences citing the evidence values"}"""
+Use only the evidence given. Keep internal reasoning very concise (<= 60 words) and answer with
+ONE compact single-line JSON object and nothing else:
+{"interference_detected":bool,"suggested_type":"jamming"|"spoofing"|"unknown","type_confidence":number 0-1 (self-reported, not calibrated),"action":"ALT_HOLD"|"LAND"|"NONE","rationale":"1-2 short sentences (<=45 words) citing key evidence values"}"""
 
 
 class Decision(BaseModel):
@@ -79,9 +78,11 @@ def _call_mistral(evidence: dict) -> str:
     client = _get_mistral_client(s.mistral_api_key)
     client_init_ms = (time.perf_counter() - t_init0) * 1000.0
     messages = [{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": "Evidence:\n" + json.dumps(evidence, default=str, indent=1)}]
+                {"role": "user", "content": "Evidence:" + json.dumps(evidence, default=str, separators=(",", ":"))}]
+    max_tokens = int(getattr(s, "agent_max_tokens", 512))
     t_call0 = time.perf_counter()
     resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
+                                max_tokens=max_tokens,
                                 response_format={"type": "json_object"}, reasoning_effort="low")
     mistral_call_s = time.perf_counter() - t_call0
     text = text_of(resp.choices[0].message.content)

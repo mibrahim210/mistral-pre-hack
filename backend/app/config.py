@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     mistral_api_key: str = ""
     mistral_model: str = "mistral-large-4-0"
     agent_mode: str = "mistral"        # mistral | stub (UI work without an API key)
+    agent_max_tokens: int = 512        # safe cap for Large 4 brief thinking + compact JSON
+    agent_hedge: str = "on"            # on | off
+    hedge_after_s: float = 7.0         # fire one hedged call if primary exceeds this
+    agent_early_draft: str = "on"      # on | off (pre-draft on 1st breaching forecast)
 
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
@@ -53,6 +57,14 @@ class Settings(BaseSettings):
     @property
     def allowed(self) -> set[str]:
         return {a.strip().upper() for a in self.allowed_actions.split(",") if a.strip()}
+
+    @property
+    def hedge_enabled(self) -> bool:
+        return self.agent_hedge.strip().lower() not in ("off", "0", "false", "no")
+
+    @property
+    def early_draft_enabled(self) -> bool:
+        return self.agent_early_draft.strip().lower() not in ("off", "0", "false", "no")
 
 
 @lru_cache

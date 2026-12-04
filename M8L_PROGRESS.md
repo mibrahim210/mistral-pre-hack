@@ -10,3 +10,8 @@ Phase 1 is strictly **OFFLINE** (no replays, no container restarts, no simulator
   - `run-20261204T102714-1aea`: `client_init_ms=0.0`, `mistral_call_s=20.764`, `prompt_tokens=813`, `output_tokens=1640`, `validate_ms=3.3`.
 - **Where the time goes:** Client init (`0.0 ms`), JSON validation (`3–119 ms`), and prompt prefill (`~812 tokens`) are negligible. **>95% of latency is Mistral Large 4 generating `1,255–1,640` output tokens** (mostly internal thinking tokens before emitting the ~70-token JSON object) plus occasional API tail spikes (`26.6–49.8 s`).
 - **Mistral Large 4 `reasoning_effort` docs check:** Supported values are exclusively `low`, `medium`, `high` (`none` and `minimal` return HTTP 400). `agent.py` already uses the lowest supported value (`reasoning_effort="low"`).
+
+## Step 2 — Shorter Output & Compact Prompt (DONE)
+- Added M8L settings in `backend/app/config.py`: `agent_max_tokens=512`, `agent_hedge="on"`, `hedge_after_s=7.0`, `agent_early_draft="on"` (with `hedge_enabled` / `early_draft_enabled` properties).
+- Updated `backend/app/agent.py`: pass `max_tokens=s.agent_max_tokens` (`512`), compact user evidence JSON (`separators=(",", ":")`), and explicit concise-reasoning instruction (`<= 60 words`, `rationale <= 45 words`) while keeping the classification-honesty rule verbatim.
+- Added Step 2 test in `backend/tests/test_m8l_latency.py`.
