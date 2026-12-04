@@ -220,3 +220,22 @@ export function resolvePillCollisions<T extends PillPlacementInput>(
   }
   return placed;
 }
+
+/**
+ * Bounded linear interpolation between two NED samples.
+ * Strictly clamped to [0, 1] and max 1000 ms duration: never extrapolates beyond `to`.
+ */
+export function interpolateNedLinear(
+  from: Vec3,
+  to: Vec3,
+  elapsedMs: number,
+  durationMs = 1000
+): Vec3 {
+  const dur = Math.min(1000, Math.max(1, durationMs));
+  const t = Math.max(0, Math.min(1, elapsedMs / dur));
+  return [
+    from[0] + (to[0] - from[0]) * t,
+    from[1] + (to[1] - from[1]) * t,
+    from[2] + (to[2] - from[2]) * t,
+  ];
+}

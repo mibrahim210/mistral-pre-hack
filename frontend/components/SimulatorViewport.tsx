@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownRight, Radio, ShieldAlert } from "lucide-react";
 import { API_BASE } from "@/lib/api";
 import {
+  interpolateNedLinear,
   projectNedToPixel,
   projectNedToPixelRaw,
   resolvePillCollisions,
@@ -149,14 +150,27 @@ export function SimulatorViewport({
   const lastCamModeRef = useRef<"overview" | "chase">("overview");
   const [cameraUnavailable, setCameraUnavailable] = useState(false);
   const [chaseFrame, setChaseFrame] = useState<LoadedFrame | null>(null);
+  const [prevChaseSrc, setPrevChaseSrc] = useState<string | null>(null);
+  const [chaseFadeIn, setChaseFadeIn] = useState<boolean>(true);
   const [frontSrc, setFrontSrc] = useState<string | null>(null);
+  const [prevFrontSrc, setPrevFrontSrc] = useState<string | null>(null);
+  const [frontFadeIn, setFrontFadeIn] = useState<boolean>(true);
   const [frontTs, setFrontTs] = useState<number | null>(null);
+  const [interpTrueNed, setInterpTrueNed] = useState<[number, number, number] | null>(null);
   const [layers, setLayers] = useState<OverlayLayers>(DEFAULT_LAYERS);
   const [activeDot, setActiveDot] = useState<"true" | "reported" | null>(null);
 
   const chaseUrlRef = useRef<string | null>(null);
+  const prevChaseUrlRef = useRef<string | null>(null);
   const frontUrlRef = useRef<string | null>(null);
+  const prevFrontUrlRef = useRef<string | null>(null);
   const failCountRef = useRef<number>(0);
+  const interpRef = useRef<{
+    from: [number, number, number];
+    to: [number, number, number];
+    startMs: number;
+    durationMs: number;
+  } | null>(null);
 
   useEffect(() => {
     setCameraFlagOn(isCameraFlagEnabled());
@@ -215,14 +229,23 @@ export function SimulatorViewport({
           return;
         }
         const prevUrl = chaseUrlRef.current;
+        const stalePrev = prevChaseUrlRef.current;
+        prevChaseUrlRef.current = prevUrl;
         chaseUrlRef.current = url;
         failCountRef.current = 0;
+        if (prevUrl) setPrevChaseSrc(prevUrl);
+        setChaseFadeIn(false);
         setChaseFrame({ src: url, meta });
+        requestAnimationFrame(() => {
+          if (active) setChaseFadeIn(true);
+        });
         setCameraUnavailable((wasDown) => {
           if (wasDown) setViewMode(lastCamModeRef.current);
           return false;
         });
-        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        if (stalePrev && stalePrev !== prevUrl && stalePrev !== url) {
+          URL.revokeObjectURL(stalePrev);
+        }
       } catch {
         if (!active) return;
         failCountRef.current += 1;
@@ -246,6 +269,11 @@ export function SimulatorViewport({
         URL.revokeObjectURL(chaseUrlRef.current);
         chaseUrlRef.current = null;
       }
+      if (prevChaseUrlRef.current) {
+        URL.revokeObjectURL(prevChaseUrlRef.current);
+        prevChaseUrlRef.current = null;
+      }
+      setPrevChaseSrc(null);
     };
   }, [canUse3d, activeCameraName]);
 
@@ -275,10 +303,19 @@ export function SimulatorViewport({
           return;
         }
         const prevUrl = frontUrlRef.current;
+        const stalePrev = prevFrontUrlRef.current;
+        prevFrontUrlRef.current = prevUrl;
         frontUrlRef.current = url;
+        if (prevUrl) setPrevFrontSrc(prevUrl);
+        setFrontFadeIn(false);
         setFrontSrc(url);
         setFrontTs(Date.now() / 1000);
-        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        requestAnimationFrame(() => {
+          if (active) setFrontFadeIn(true);
+        });
+        if (stalePrev && stalePrev !== prevUrl && stalePrev !== url) {
+          URL.revokeObjectURL(stalePrev);
+        }
       } catch {
         // keep last good onboard frame
       } finally {
@@ -296,8 +333,57 @@ export function SimulatorViewport({
         URL.revokeObjectURL(frontUrlRef.current);
         frontUrlRef.current = null;
       }
+      if (prevFrontUrlRef.current) {
+        URL.revokeObjectURL(prevFrontUrlRef.current);
+        prevFrontUrlRef.current = null;
+      }
+      setPrevFrontSrc(null);
     };
   }, [canUse3d, viewMode, cameraUnavailable]);
+
+  // Bounded linear interpolation (max 1 s, no extrapolation) between 1 Hz /drone/state true_ned samples
+  const droneTrueKey = droneState?.true_ned ? droneState.true_ned.join(",") : "";
+  useEffect(() => {
+    const nextNed = droneState?.true_ned;
+    if (!nextNed || nextNed.length !== 3 || !nextNed.every(Number.isFinite)) {
+      return;
+    }
+    const now = performance.now();
+    const cur = interpRef.current
+      ? interpolateNedLinear(
+          interpRef.current.from,
+          interpRef.current.to,
+          now - interpRef.current.startMs,
+          interpRef.current.durationMs
+        )
+      : nextNed;
+    const dist = Math.hypot(
+      nextNed[0] - cur[0],
+      nextNed[1] - cur[1],
+      nextNed[2] - cur[2]
+    );
+    if (dist < 0.01) {
+      interpRef.current = { from: nextNed, to: nextNed, startMs: now, durationMs: 1000 };
+      setInterpTrueNed(nextNed);
+      return;
+    }
+    interpRef.current = { from: cur, to: nextNed, startMs: now, durationMs: 1000 };
+    let rafId = 0;
+    const step = () => {
+      const state = interpRef.current;
+      if (!state) return;
+      const elapsed = performance.now() - state.startMs;
+      setInterpTrueNed(interpolateNedLinear(state.from, state.to, elapsed, state.durationMs));
+      if (elapsed < state.durationMs) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [droneTrueKey]);
 
   const modeLabel = droneState?.mode ?? "—";
   const armedLabel =
@@ -354,8 +440,35 @@ export function SimulatorViewport({
       height: m.height,
       fov_deg: m.fov_deg,
     };
-    const pTrue = projectNedToPixel(m.points.true, cam);
+    const framePTrue = projectNedToPixel(m.points.true, cam);
+    const activeTrueNed =
+      framePTrue &&
+      m.points.true &&
+      interpTrueNed &&
+      Math.hypot(
+        interpTrueNed[0] - m.points.true[0],
+        interpTrueNed[1] - m.points.true[1],
+        interpTrueNed[2] - m.points.true[2]
+      ) <= 5.0
+        ? interpTrueNed
+        : m.points.true;
+    const pTrue = activeTrueNed === m.points.true ? framePTrue : projectNedToPixel(activeTrueNed, cam);
     const pRep = projectNedToPixel(m.points.reported, cam);
+
+    // Real heading arrow angle in projected screen space (degrees, 0 = +X right, 90 = +Y down)
+    let headingScreenDeg: number | null = null;
+    if (pTrue && activeTrueNed && headingDeg !== null) {
+      const rad = (headingDeg * Math.PI) / 180;
+      const tipNed: [number, number, number] = [
+        activeTrueNed[0] + 8 * Math.cos(rad),
+        activeTrueNed[1] + 8 * Math.sin(rad),
+        activeTrueNed[2],
+      ];
+      const pTip = projectNedToPixelRaw(tipNed, cam);
+      if (pTip && Math.hypot(pTip.u - pTrue.u, pTip.v - pTrue.v) > 1) {
+        headingScreenDeg = (Math.atan2(pTip.v - pTrue.v, pTip.u - pTrue.u) * 180) / Math.PI;
+      }
+    }
 
     const corridorA = m.points.corridor_a ?? droneState?.scene?.corridor_a ?? null;
     const corridorB = m.points.corridor_b ?? droneState?.scene?.corridor_b ?? null;
@@ -396,8 +509,8 @@ export function SimulatorViewport({
 
     // True-path polyline accumulated from /drone/state trail (max ~300 points, reset on new run)
     const rawPathPts: Array<[number, number, number]> = trail.map((t) => t.true_ned);
-    if (m.points.true) {
-      rawPathPts.push(m.points.true);
+    if (activeTrueNed) {
+      rawPathPts.push(activeTrueNed);
     }
     const truePathPolyline = rawPathPts
       .map((pt) => projectNedToPixelRaw(pt, cam))
@@ -414,10 +527,11 @@ export function SimulatorViewport({
       corridorPolyline,
       ewCirclePts,
       truePathPolyline,
+      headingScreenDeg,
       closeTogether,
       meta: m,
     };
-  }, [chaseFrame, droneState?.scene, trail]);
+  }, [chaseFrame, droneState?.scene, trail, interpTrueNed, headingDeg]);
 
   // Resolve 3D overlay pill positions so bounding boxes never intersect
   const overlayPills = useMemo(() => {
@@ -769,12 +883,27 @@ export function SimulatorViewport({
         {show3d ? (
           <>
             {chaseFrame ? (
-              <img
-                src={chaseFrame.src}
-                alt="Live AirSim chase camera view of simulated drone over fictional terrain"
-                data-testid="sim-chase-img"
-                className="w-full h-full object-cover block"
-              />
+              <div className="relative w-full h-full">
+                {prevChaseSrc && (
+                  <img
+                    src={prevChaseSrc}
+                    alt=""
+                    aria-hidden="true"
+                    data-testid="sim-chase-prev-img"
+                    className="absolute inset-0 w-full h-full object-cover block"
+                  />
+                )}
+                <img
+                  src={chaseFrame.src}
+                  alt="Live AirSim chase camera view of simulated drone over fictional terrain"
+                  data-testid="sim-chase-img"
+                  className="absolute inset-0 w-full h-full object-cover block"
+                  style={{
+                    opacity: chaseFadeIn ? 1 : 0,
+                    transition: "opacity 300ms ease-out",
+                  }}
+                />
+              </div>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2">
                 <Radio className="w-7 h-7 text-focus-ring" aria-hidden="true" />
@@ -933,6 +1062,16 @@ export function SimulatorViewport({
                     <line x1={9} y1={0} x2={13} y2={0} stroke="#FFFFFF" strokeWidth={1.5} />
                     <line x1={0} y1={-13} x2={0} y2={-9} stroke="#FFFFFF" strokeWidth={1.5} />
                     <line x1={0} y1={9} x2={0} y2={13} stroke="#FFFFFF" strokeWidth={1.5} />
+                    {projected.headingScreenDeg !== null && (
+                      <g
+                        data-testid="drone-heading-arrow"
+                        transform={`rotate(${projected.headingScreenDeg.toFixed(1)})`}
+                      >
+                        <line x1={10} y1={0} x2={22} y2={0} stroke="#FFFFFF" strokeWidth={3.5} strokeLinecap="round" />
+                        <line x1={10} y1={0} x2={22} y2={0} stroke="#D92D20" strokeWidth={1.8} strokeLinecap="round" />
+                        <polygon points="26,0 18,-4.5 18,4.5" fill="#D92D20" stroke="#FFFFFF" strokeWidth={1.2} />
+                      </g>
+                    )}
                     <text
                       x={13}
                       y={-10}
@@ -946,6 +1085,22 @@ export function SimulatorViewport({
                       data-testid="drone-reticle-label"
                     >
                       DRONE
+                    </text>
+                    <text
+                      x={13}
+                      y={4}
+                      fill={disturbanceActive ? "#FEE4E2" : "#E0F2FE"}
+                      stroke="#0F172A"
+                      strokeWidth={2.6}
+                      paintOrder="stroke"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontSize="9.5"
+                      fontWeight="600"
+                      data-testid="drone-status-label"
+                    >
+                      {disturbanceActive
+                        ? "GPS DRIFT ACTIVE (simulated)"
+                        : "HOLDING · Checkpoint 2"}
                     </text>
                   </g>
                 )}
@@ -1013,12 +1168,27 @@ export function SimulatorViewport({
               </div>
               <div className="relative w-full aspect-video bg-header-bg">
                 {frontSrc ? (
-                  <img
-                    src={frontSrc}
-                    alt="Onboard front camera feed from AirSim"
-                    data-testid="sim-front-img"
-                    className="w-full h-full object-cover block"
-                  />
+                  <>
+                    {prevFrontSrc && (
+                      <img
+                        src={prevFrontSrc}
+                        alt=""
+                        aria-hidden="true"
+                        data-testid="sim-front-prev-img"
+                        className="absolute inset-0 w-full h-full object-cover block"
+                      />
+                    )}
+                    <img
+                      src={frontSrc}
+                      alt="Onboard front camera feed from AirSim"
+                      data-testid="sim-front-img"
+                      className="absolute inset-0 w-full h-full object-cover block"
+                      style={{
+                        opacity: frontFadeIn ? 1 : 0,
+                        transition: "opacity 300ms ease-out",
+                      }}
+                    />
+                  </>
                 ) : (
                   <div className="w-full h-full flex items-center justify-center font-mono text-mono-sm text-on-header-muted">
                     waiting…
