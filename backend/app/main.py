@@ -31,13 +31,27 @@ store = ProposalStore(s.sqlite_path)
 engine = Engine(store)
 
 
+async def _loop_watchdog():
+    """100 ms asyncio loop ticker: logs any event-loop stall > 500 ms."""
+    prev = time.perf_counter()
+    while True:
+        await asyncio.sleep(0.1)
+        now = time.perf_counter()
+        gap_ms = (now - prev) * 1000.0
+        prev = now
+        if gap_ms > 500.0:
+            log.warning("event_loop_gap_ms=%.1f", gap_ms)
+
+
 async def _expiry_loop():
     while True:
         await asyncio.sleep(1)
         try:
             for pid in store.expire_stale():
                 p = store.get(pid)
-                db.log_event(p["run_id"], pid, "expired", "system", {"why": "time-to-live passed"})
+                await asyncio.to_thread(
+                    db.log_event, p["run_id"], pid, "expired", "system", {"why": "time-to-live passed"}
+                )
                 bus.publish("proposal", p)
         except Exception:
             log.exception("expiry loop")
@@ -62,9 +76,11 @@ async def _warmup_mistral(trigger: str) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(_expiry_loop())
+    watchdog = asyncio.create_task(_loop_watchdog())
     warmup = asyncio.create_task(_warmup_mistral("startup"))
     yield
     warmup.cancel()
+    watchdog.cancel()
     task.cancel()
     await engine.stop("shutdown")
     langfuse.flush()

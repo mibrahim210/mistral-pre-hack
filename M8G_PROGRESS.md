@@ -13,3 +13,8 @@ Timebox: 1.5 h (started 2026-12-04 18:50 Europe/Paris, deadline 20:20 Paris). Ba
   - Run B (`LOITER`, `runB-2`): flies **South (`180.1°`)** to `-14.95 m` (`de=-0.02 m`) canceling the `+N` spoof.
   - All 4 Run A (`ALT_HOLD`) runs accelerate **North (`339°–357°`)** to `+1.11..+1.25 m/s` specifically during the 30 s `+N` glitch ramp (even reversing `-0.57 m/s` South in `runA-1b`), then decay back to `+0.06..+0.14 m/s` once the ramp plateaus at `t=30 s`.
   - Because `ALT_HOLD` disables GPS position control but EKF3 still fuses GPS into attitude estimation, the `+N` ramp tilts EKF3's pitch estimate and causes the attitude controller to drift North. Per Part 2 rules, **no SITL changes made**.
+
+## Part 3 — Backend Event-Loop Fix (CODE DONE, LIVE CHECK IN PROGRESS)
+- Root cause: `db.py` guards one shared `clickhouse_connect` client with a global `RLock`, and `engine.py` (`_loop`, `_forecast_step`, `_propose`) + `main.py` (`_expiry_loop`) called `db.insert`/`db.query`/`db.log_event` synchronously on the asyncio event loop.
+- Fix: dedicated single-worker `ThreadPoolExecutor(max_workers=1, thread_name_prefix="timestral")` for `forecast` in `engine.py`, `asyncio.to_thread(...)` for all ClickHouse calls in async coroutines (`engine.py` + `main.py`), and a 100 ms asyncio `_loop_watchdog()` in `main.py` logging any loop gap `> 500 ms`.
+- Unit test: `backend/tests/test_m8g_event_loop.py` verifies a 100 ms ticker has no gap `> 300 ms` during slow forecast + slow DB I/O. Full backend suite: **75/75 passed** (`5.97 s`).

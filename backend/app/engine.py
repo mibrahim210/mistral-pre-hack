@@ -6,6 +6,7 @@ The GPS disturbance is triggered from the scenario's recorded attack window, nev
 forecast, so a late or missed forecast stays visible.
 """
 import asyncio
+import concurrent.futures
 import logging
 import time
 import uuid
@@ -74,6 +75,9 @@ class Engine:
         self.run: Run | None = None
         self._task: asyncio.Task | None = None
         self._forecast_busy = False
+        self._forecast_executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="timestral"
+        )
 
     # ---------------------------------------------------------------- run control
     async def start(self, scenario_id: str, speed: float = 1.0, start: str | None = None,
@@ -130,7 +134,8 @@ class Engine:
 
     # ---------------------------------------------------------------- replay loop
     async def _loop(self, run: Run):
-        rows = db.query(
+        rows = await asyncio.to_thread(
+            db.query,
             "SELECT ts, avg_cn0, min_cn0, cn0_std, sat_count, no_obs, gap FROM gnss_telemetry"
             " WHERE scenario_id = {s:String} AND ts >= {a:DateTime64(3)} AND ts <= {b:DateTime64(3)}"
             " ORDER BY ts", {"s": run.scenario_id, "a": run.replay_start.replace(tzinfo=None),
@@ -144,11 +149,13 @@ class Engine:
                 obs = {k: (None if r[k] is None else float(r[k]))
                        for k in ("avg_cn0", "min_cn0", "cn0_std", "sat_count")}
                 obs.update(ts=ts, no_obs=int(r["no_obs"]), gap=int(r["gap"]))
-                db.insert("gnss_live", [[run.run_id, run.scenario_id, ts, db.now_utc(), obs["avg_cn0"],
-                                         obs["min_cn0"], obs["cn0_std"], obs["sat_count"],
-                                         obs["no_obs"], obs["gap"]]],
-                          ["run_id", "scenario_id", "ts", "wall_ts", "avg_cn0", "min_cn0", "cn0_std",
-                           "sat_count", "no_obs", "gap"])
+                await asyncio.to_thread(
+                    db.insert, "gnss_live",
+                    [[run.run_id, run.scenario_id, ts, db.now_utc(), obs["avg_cn0"],
+                      obs["min_cn0"], obs["cn0_std"], obs["sat_count"],
+                      obs["no_obs"], obs["gap"]]],
+                    ["run_id", "scenario_id", "ts", "wall_ts", "avg_cn0", "min_cn0", "cn0_std",
+                     "sat_count", "no_obs", "gap"])
                 run.cutoff, run.latest_obs = ts, obs
                 bus.publish("telemetry", {"run_id": run.run_id, **obs})
 
@@ -156,7 +163,9 @@ class Engine:
                 if (not run.disturbance_started and drift_ts and ts >= drift_ts):
                     run.disturbance_started = True
                     res = await drone.disturbance(True, run.run_id, run.scenario_id)
-                    db.log_event(run.run_id, "", "disturbance_started", "system", res, recorded_ts=ts)
+                    await asyncio.to_thread(
+                        db.log_event, run.run_id, "", "disturbance_started", "system", res, recorded_ts=ts
+                    )
                     bus.publish("disturbance", {"run_id": run.run_id, "ts": ts, **res})
 
                 for ev in run.monitor.on_observation(ts, obs["avg_cn0"], obs["sat_count"], obs["no_obs"]):
@@ -179,7 +188,8 @@ class Engine:
         try:
             ctx_s, hz = self.s.forecast_context_s, self.s.forecast_horizon_s
             w0 = max(cutoff - timedelta(seconds=ctx_s - 1), run.replay_start)
-            rows = db.query(
+            rows = await asyncio.to_thread(
+                db.query,
                 "SELECT ts, avg_cn0 FROM gnss_live WHERE run_id = {r:String}"
                 " AND ts >= {a:DateTime64(3)} AND ts <= {c:DateTime64(3)} ORDER BY ts",
                 {"r": run.run_id, "a": w0.replace(tzinfo=None), "c": cutoff.replace(tzinfo=None)})
@@ -195,16 +205,21 @@ class Engine:
                 bus.publish("forecast", {"run_id": run.run_id, "cutoff": cutoff, "skipped": True,
                                          "missing": missing})
                 return
-            q, ms = await asyncio.to_thread(forecast, self.s.timestral_model, ctx, hz)
+            loop = asyncio.get_running_loop()
+            q, ms = await loop.run_in_executor(
+                self._forecast_executor, forecast, self.s.timestral_model, ctx, hz
+            )
             if self.run is not run or run.status != "running":
                 return
             run.forecasts_made += 1
             targets = [cutoff + timedelta(seconds=i + 1) for i in range(hz)]
-            db.insert("forecasts", [[run.run_id, run.scenario_id, cutoff, i + 1, targets[i],
-                                     float(q[0.1][i]), float(q[0.5][i]), float(q[0.9][i]),
-                                     self.s.timestral_model, ctx_s, ms] for i in range(hz)],
-                      ["run_id", "scenario_id", "cutoff_ts", "step", "target_ts", "q10", "q50", "q90",
-                       "model", "context_s", "latency_ms"])
+            await asyncio.to_thread(
+                db.insert, "forecasts",
+                [[run.run_id, run.scenario_id, cutoff, i + 1, targets[i],
+                  float(q[0.1][i]), float(q[0.5][i]), float(q[0.9][i]),
+                  self.s.timestral_model, ctx_s, ms] for i in range(hz)],
+                ["run_id", "scenario_id", "cutoff_ts", "step", "target_ts", "q10", "q50", "q90",
+                 "model", "context_s", "latency_ms"])
             rec = {"run_id": run.run_id, "forecast_id": f"{run.run_id}@{cutoff.isoformat()}",
                    "cutoff": cutoff, "skipped": False, "missing": missing, "latency_ms": ms,
                    "threshold": self.s.review_threshold_dbhz, "horizon_s": hz,
@@ -287,7 +302,7 @@ class Engine:
         )
 
     async def _propose(self, run: Run, ev: dict):
-        evidence = self._evidence(run, ev)
+        evidence = await asyncio.to_thread(self._evidence, run, ev)
         early_draft_used = False
         draft_task = getattr(run, "_draft_task", None)
         draft_ep = getattr(run, "_draft_episode", 0)
@@ -320,14 +335,15 @@ class Engine:
                               action=decision.action, ttl_s=self.s.proposal_ttl_s, evidence=evidence,
                               rationale=decision.rationale, suggested_type=decision.suggested_type,
                               type_confidence=decision.type_confidence, trace_id=trace_id)
-        db.log_event(run.run_id, p["id"], "proposed", "agent",
-                     {"action": p["action"], "suggested_type": p["suggested_type"],
-                      "early_draft_used": early_draft_used,
-                      "hedge_fired": bool(meta.get("hedge_fired")),
-                      "hedge_winner": meta.get("winner"),
-                      "prompt_tokens": meta.get("prompt_tokens"),
-                      "output_tokens": meta.get("output_tokens")},
-                     recorded_ts=evidence["evidence_cutoff"], trace_id=trace_id)
+        await asyncio.to_thread(
+            db.log_event, run.run_id, p["id"], "proposed", "agent",
+            {"action": p["action"], "suggested_type": p["suggested_type"],
+             "early_draft_used": early_draft_used,
+             "hedge_fired": bool(meta.get("hedge_fired")),
+             "hedge_winner": meta.get("winner"),
+             "prompt_tokens": meta.get("prompt_tokens"),
+             "output_tokens": meta.get("output_tokens")},
+            recorded_ts=evidence["evidence_cutoff"], trace_id=trace_id)
         bus.publish("proposal", p)
 
     @observe(name="forecast-breach-run")
