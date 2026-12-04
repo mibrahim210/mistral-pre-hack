@@ -24,6 +24,20 @@ Phase 1 is strictly **OFFLINE** (no replays, no container restarts, no simulator
 - Implemented internal pre-alert drafting in `backend/app/engine.py`: starts an internal draft task on the first breaching forecast (`q10 < threshold`), never creates a proposal or event before `alert_raised`. When the 2nd consecutive breaching forecast confirms, awaits/uses the draft and builds fresh alert-confirming `evidence` (preserving both the confirming forecast and `early_draft_cutoff`). If the next forecast does not confirm, discards the draft (no event, no proposal) and records a `draft_discarded` Langfuse trace span only.
 - Added 3 unit tests in `backend/tests/test_m8l_latency.py` (confirm -> published at alert time; no confirm -> discarded silently with `draft_discarded` span; alert before draft ready -> published when draft completes).
 
-## Step 5 + Offline Add-on (DONE — waiting for `"manual test done"` before Phase 2)
+## Step 5 + Offline Add-on (DONE)
 - Added passive manual-run helpers: `scripts/run-summary.ps1` (reads `/runs/{id}/events` + bridge jsonl, prints one-screen summary, saves `m8_out/manual/<run_id>-summary.json`), `scripts/watch-run.ps1` (passive GET-only 1 Hz sampler, auto-stops at drift +60 s or replay stop, merges displacement into summary), and documented both in `OPERATOR_TEST.md`.
 - Offline backend suite (isolated ephemeral `forewarn-backend` container, zero impact on live stack): **74/74 passed** (66 existing + 8 new M8L tests). Protected files (`store.py`, `executor.py`, `alerts.py`), bridge, and frontend untouched.
+
+## Phase 2 — Step 0 Probe, 4 Live Benchmark Runs, Docs & Report (DONE)
+- **Step 0 (`max_tokens` probe on rebuilt `backend`):**
+  - `AGENT_MAX_TOKENS=512`: `finish_reason="length"`, `output_tokens=512`, `chunk_types=["thinking"]`, `text_len=0`, `valid_json=false` (truncated thinking).
+  - Raised default `AGENT_MAX_TOKENS=2500` in `backend/app/config.py` and `backend/app/agent.py` (with `<=0` disabling the cap), rebuilt `backend`, repeated Step 0: `finish_reason="stop"`, `prompt_tokens=523`, `output_tokens=1875`, `chunk_types=["thinking", "text"]`, `text_len=189`, `valid_json=true`, `action="ALT_HOLD"`, `call_s=40.558 s`.
+- **Passive scripts live test:** Fixed PowerShell 5.1 quoting in `scripts/watch-run.ps1` and `scripts/run-summary.ps1` (`@' ... '@ | & $py -`) and empty `$RunId` argv handling; verified `watch-run.ps1` attached passively to live run (291 samples) and `run-summary.ps1` printed/saved summaries on every benchmark run.
+- **4 clean `exit 0` live benchmark runs (`verify_live.cjs A --ui`, scenario `2.1.2`, `1x`, `AGENT_MODE=mistral`, `DRONE_MODE=bridge`):**
+  - Bench 1 (`run-20261204T133043-d011`): `alert->proposal = 15.88 s`, `decision - drift = -2.36 s` (before drift), `early_draft=True`, `hedge_fired=True` (`winner=primary`), `726` in / `1,764` out, `ALT_HOLD` observed `144.42 ms`, `30/30` ramp, `restore=True`.
+  - Bench 2 (`run-20261204T134423-1e5d`): `alert->proposal = 4.52 s`, `decision - drift = -6.89 s` (before drift), `early_draft=True`, `hedge_fired=True` (`winner=primary`), `735` in / `878` out, `ALT_HOLD` observed `70.89 ms`, `restore=True`.
+  - Bench 3b (`run-20261204T135903-b0e3`): `alert->proposal = 14.98 s`, `decision - drift = +15.82 s` (after drift; alert->drift was 9.14 s), `early_draft=True`, `hedge_fired=True` (`winner=primary`), `726` in / `1,562` out, `ALT_HOLD` observed `179.81 ms`, `30/30` ramp, `restore=True`.
+  - Bench 4b (`run-20261204T141550-dcd8`): `alert->proposal = 12.62 s`, `decision - drift = -5.16 s` (before drift), `early_draft=True`, `hedge_fired=True` (`winner=primary`), `729` in / `1,323` out, `ALT_HOLD` observed `122.34 ms`, `30/30` ramp, `restore=True`.
+  - Summary (4 clean runs): `min = 4.52 s`, `median = 13.80 s`, `max = 15.88 s` (down from baseline `17.74 s` median / `49.75 s` max). Target (`median <= 8 s`, `max <= 15 s`) not fully met due to `mistral-large-4-0`'s intrinsic ~878–1,764 thinking-token budget; all three flags left `on` (`AGENT_MAX_TOKENS=2500`, `AGENT_HEDGE=on`, `HEDGE_AFTER_S=7.0`, `AGENT_EARLY_DRAFT=on`).
+- **Langfuse trace verified:** `1c7c18b8c88846a0f966ae3fe91dc535` (`run-20261204T134423-1e5d`) confirmed both `mistral.decide` spans (`hedge="primary", winner=true` and `hedge="hedge", winner=false`) and non-blocking return.
+- Updated `DEMO_RUNBOOK.md` and wrote `M8L_REPORT.md`.

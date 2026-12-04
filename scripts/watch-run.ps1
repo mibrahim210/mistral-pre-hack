@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $py = Join-Path $root '.venv-airsim\Scripts\python.exe'
 
-& $py -c "
+$pyCode = @'
 import json, math, pathlib, sys, time, urllib.request
 from datetime import datetime, timezone
 
@@ -16,7 +16,7 @@ out_dir.mkdir(parents=True, exist_ok=True)
 btok = ''
 for line in (root / '.env').read_text(encoding='utf-8-sig').splitlines():
     if line.startswith('BRIDGE_TOKEN='):
-        btok = line.split('=', 1)[1].strip().strip('\"\'')
+        btok = line.split('=', 1)[1].strip().strip('"\'')
         break
 
 def get_backend(path):
@@ -99,12 +99,13 @@ disp = {
     'plus60_m': nearest(drift_wall + 60.0) if drift_wall else None,
     'max_m': round(max((s['disp_m'] for s in samples), default=0.0), 2) if samples else None,
 }
-print(f'watch-run: displacement from hover -> +30s={disp[\"plus30_m\"]} m, +60s={disp[\"plus60_m\"]} m, max={disp[\"max_m\"]} m ({disp[\"samples\"]} samples)', flush=True)
+print(f"watch-run: displacement from hover -> +30s={disp['plus30_m']} m, +60s={disp['plus60_m']} m, max={disp['max_m']} m ({disp['samples']} samples)", flush=True)
 out_file = out_dir / f'{run_id}-summary.json'
 existing = json.loads(out_file.read_text(encoding='utf-8')) if out_file.exists() else {'run_id': run_id}
 existing['displacement'] = disp
 out_file.write_text(json.dumps(existing, indent=2), encoding='utf-8')
-" $root
+'@
+$pyCode | & $py - $root
 
 # Print merged one-screen summary
 & (Join-Path $PSScriptRoot 'run-summary.ps1')

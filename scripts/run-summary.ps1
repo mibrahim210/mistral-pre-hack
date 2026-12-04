@@ -7,12 +7,12 @@ $py = Join-Path $root '.venv-airsim\Scripts\python.exe'
 $outDir = Join-Path $root 'm8_out\manual'
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
-& $py -c "
+$pyCode = @'
 import json, pathlib, sys, urllib.request
 from datetime import datetime, timezone
 
 root = pathlib.Path(sys.argv[1])
-run_id = sys.argv[2].strip()
+run_id = sys.argv[2].strip() if len(sys.argv) > 2 else ''
 out_dir = root / 'm8_out' / 'manual'
 out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -121,17 +121,18 @@ print('============================================================')
 print(f'RUN SUMMARY: {run_id} (scenario {scenario})')
 print('------------------------------------------------------------')
 print(f'Operator            : {operator}')
-print(f'Alert UTC           : {summary[\"alert_utc\"]}')
-print(f'Proposal UTC        : {summary[\"proposal_utc\"]}  (alert->proposal: {alert_to_prop} s)')
-print(f'Decision            : {summary[\"decision\"]}  (reaction: {reaction_s} s)')
-print(f'Decision vs drift   : {dec_minus_drift} s ({summary[\"decision_timing\"]})')
-print(f'ACK / Mode observed : {summary[\"ack_ms\"]} ms / {obs_mode} ({summary[\"observed_ms\"]} ms)')
+print(f"Alert UTC           : {summary['alert_utc']}")
+print(f"Proposal UTC        : {summary['proposal_utc']}  (alert->proposal: {alert_to_prop} s)")
+print(f"Decision            : {summary['decision']}  (reaction: {reaction_s} s)")
+print(f"Decision vs drift   : {dec_minus_drift} s ({summary['decision_timing']})")
+print(f"ACK / Mode observed : {summary['ack_ms']} ms / {obs_mode} ({summary['observed_ms']} ms)")
 print(f'Ramp / Restore      : {ramp_steps}/30 steps (max {ramp_max_m} m) | restore={restore_confirmed}')
 if summary.get('early_draft_used') is not None or summary.get('hedge_fired') is not None:
-    print(f'M8L flags           : early_draft={summary[\"early_draft_used\"]}, hedge_fired={summary[\"hedge_fired\"]}, winner={summary[\"hedge_winner\"]}')
+    print(f"M8L flags           : early_draft={summary['early_draft_used']}, hedge_fired={summary['hedge_fired']}, winner={summary['hedge_winner']}")
 if 'displacement' in summary:
     d = summary['displacement']
-    print(f'True displacement   : +30s={d.get(\"plus30_m\")} m | +60s={d.get(\"plus60_m\")} m | max={d.get(\"max_m\")} m')
+    print(f"True displacement   : +30s={d.get('plus30_m')} m | +60s={d.get('plus60_m')} m | max={d.get('max_m')} m")
 print(f'Saved               : {out_file}')
 print('============================================================')
-" $root $RunId
+'@
+$pyCode | & $py - $root $RunId

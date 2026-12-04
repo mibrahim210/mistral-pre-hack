@@ -12,6 +12,10 @@ Required non-secret `.env` values for live rehearsal:
 DRONE_MODE=bridge
 AGENT_MODE=mistral
 MISTRAL_MODEL=mistral-large-4-0
+AGENT_MAX_TOKENS=2500
+AGENT_HEDGE=on
+HEDGE_AFTER_S=7.0
+AGENT_EARLY_DRAFT=on
 DRONE_BRIDGE_URL=http://host.docker.internal:8700
 OMP_NUM_THREADS=2
 MKL_NUM_THREADS=2
@@ -109,7 +113,7 @@ With the winning S4 settings (`t.MaxFPS 20`, `BRIDGE_SCENE_TRACES=off`, `BRIDGE_
 
 1. Choose scenario **2.1.2**, speed **1×**, and check **Start from data start (full forecast context)**. Start replay. Confirm the running context says 2.1.2, 1× and drift 08:20:51 GPS; the disabled selects should show that same run.
 2. Show the early baseline and explain that receiver telemetry is real recorded data while the drone, GPS glitch and scene are simulated. The data start is 08:16:20 GPS; baseline completes at 08:17:19, warning is nominally near 08:20:30, and drift is scheduled for 08:20:51. Allow about 4½ minutes from start to drift, with extra wall-time variance under load.
-3. For **Run A**, approve as soon as the pending proposal appears: click Approve, verify the modal's proposal ID/action and active alert, then Confirm. Show ACK and observed mode separately. Approval alone is not proof of mode change. Keep recording until at least 60 s after accepted disturbance start.
+3. For **Run A**, approve as soon as the pending proposal appears: click Approve, verify the modal's proposal ID/action and active alert, then Confirm. Show ACK and observed mode separately. Approval alone is not proof of mode change. Keep recording until at least 60 s after accepted disturbance start. With M8L enabled (`AGENT_MAX_TOKENS=2500`, `AGENT_HEDGE=on`, `HEDGE_AFTER_S=7.0`, `AGENT_EARLY_DRAFT=on`), measured `alert -> proposal` latency on 4 clean live 2.1.2 runs dropped from baseline `17.74 s` median (`49.75 s` max) to **`13.80 s` median (`4.52 s` min, `15.88 s` max)**, with **3/4 runs approved before drift** (`-2.36 s` to `-6.89 s`). See `M8L_REPORT.md`.
 4. Stop replay, call bridge `/reset`, wait for normal disarm, then `/prepare` again. Use the new prepared hover position as B's reference; do not reuse A's absolute origin.
 5. For **Run B**, repeat the same scenario/speed/start, click Reject and confirm rejection. Verify no dispatch/ACK and continued LOITER while telemetry is healthy. Continue through drift +60 s before stopping and resetting.
 

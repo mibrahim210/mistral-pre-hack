@@ -82,7 +82,7 @@ def _call_mistral(evidence: dict, hedge_role: str = "primary", claim_winner=None
     client_init_ms = (time.perf_counter() - t_init0) * 1000.0
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "Evidence:" + json.dumps(evidence, default=str, separators=(",", ":"))}]
-    max_tokens = int(getattr(s, "agent_max_tokens", 512))
+    max_tokens = int(getattr(s, "agent_max_tokens", 2500))
     t_call0 = time.perf_counter()
     text = ""
     usage = None
@@ -90,9 +90,16 @@ def _call_mistral(evidence: dict, hedge_role: str = "primary", claim_winner=None
     error = None
     is_winner = False
     try:
-        resp = client.chat.complete(model=s.mistral_model, messages=messages, temperature=0.2,
-                                    max_tokens=max_tokens,
-                                    response_format={"type": "json_object"}, reasoning_effort="low")
+        req_kwargs = dict(
+            model=s.mistral_model,
+            messages=messages,
+            temperature=0.2,
+            response_format={"type": "json_object"},
+            reasoning_effort="low",
+        )
+        if max_tokens > 0:
+            req_kwargs["max_tokens"] = max_tokens
+        resp = client.chat.complete(**req_kwargs)
         mistral_call_s = time.perf_counter() - t_call0
         text = text_of(resp.choices[0].message.content)
         usage = getattr(resp, "usage", None)

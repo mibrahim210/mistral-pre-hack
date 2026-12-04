@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     mistral_api_key: str = ""
     mistral_model: str = "mistral-large-4-0"
     agent_mode: str = "mistral"        # mistral | stub (UI work without an API key)
-    agent_max_tokens: int = 512        # safe cap for Large 4 brief thinking + compact JSON
+    agent_max_tokens: int = 2500       # cap for Large 4 thinking + compact JSON (<=0 disables cap)
     agent_hedge: str = "on"            # on | off
     hedge_after_s: float = 7.0         # fire one hedged call if primary exceeds this
     agent_early_draft: str = "on"      # on | off (pre-draft on 1st breaching forecast)
