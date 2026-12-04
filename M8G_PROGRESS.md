@@ -5,3 +5,11 @@ Timebox: 1.5 h (started 2026-12-04 18:50 Europe/Paris, deadline 20:20 Paris). Ba
 ## Part 1 — Colour Deploy Check (DONE)
 - Checked `forewarn-frontend-1`: image `sha256:a7240732` built `2026-12-04T15:54:18Z` (includes M8v Part 1–4d + M8f connecting wording fix; not stale).
 - Live Playwright check at 80% zoom (`m8_out/m8g/colours-live.png`): `legend_corridor=rgb(6, 118, 71)` (green), `legend_ew=rgb(192, 38, 211)` (magenta `#C026D3`), `legend_truePath=rgb(217, 45, 32)` (red `#D92D20`), `legend_reported=rgb(36, 87, 197)` (blue `#2457C5`), `has_onboard_hud=true`, `has_magenta_in_dom=true`. Any browser tab opened before `15:54Z` needs a hard refresh (`Ctrl+Shift+R`).
+
+## Part 2 — `ALT_HOLD` Drift Analysis (DONE — Cause (b), no SITL change)
+- Analyzed all 5 runs (`m8_out/m8g/drift-analysis.json`) and generated 5 plots (`m8_out/m8g/drift-{runA-3,runA-5,runA-1b,S4-pass3,runB-2}.png`).
+- SITL params verified read-only (`copter.parm`, `airsim-quadX.parm`, `m4_out/mode-a-timing.parm`, `drone_bridge/mav.py`): `RC1–RC4` trims centered at `1500.0`, no wind/trim misconfiguration, bridge only overrides `RC3=1500` (`RC1/RC2/RC4=65535`).
+- **Evidence & conclusion — Cause (b) (EKF3 attitude disturbed by the GPS glitch ramp):**
+  - Run B (`LOITER`, `runB-2`): flies **South (`180.1°`)** to `-14.95 m` (`de=-0.02 m`) canceling the `+N` spoof.
+  - All 4 Run A (`ALT_HOLD`) runs accelerate **North (`339°–357°`)** to `+1.11..+1.25 m/s` specifically during the 30 s `+N` glitch ramp (even reversing `-0.57 m/s` South in `runA-1b`), then decay back to `+0.06..+0.14 m/s` once the ramp plateaus at `t=30 s`.
+  - Because `ALT_HOLD` disables GPS position control but EKF3 still fuses GPS into attitude estimation, the `+N` ramp tilts EKF3's pitch estimate and causes the attitude controller to drift North. Per Part 2 rules, **no SITL changes made**.
