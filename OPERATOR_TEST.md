@@ -59,6 +59,19 @@ To force a fresh origin and clean lighting manually at any time:
 
 ---
 
+## 3.5 After each manual run (Passive Summary & Displacement)
+- **Optional (before clicking Start):** open a second PowerShell window and run the passive read-only sampler (`GET` only; safe if closed/crashed):
+  ```powershell
+  .\scripts\watch-run.ps1
+  ```
+  It automatically attaches to the replay, samples true position at 1 Hz through `drift +60 s` (or stop), and prints + merges true displacement (`+30 s`, `+60 s`, `max`) into the run summary.
+- **After any manual run:** print a one-screen summary (scenario, operator, alert/proposal timing, reaction time, decision vs drift, ACK/observed ms, ramp/restore) and save it to `m8_out/manual/<run_id>-summary.json`:
+  ```powershell
+  .\scripts\run-summary.ps1
+  ```
+
+---
+
 ## 4. What to do if something goes wrong
 - **Proposal arrives after drift has already started:** Still click **Approve → Confirm** if within the 30 s TTL (or note the late arrival and re-run after `.\scripts\between-runs.ps1`). Mistral cloud variance occasionally pushes `alert -> proposal` past `~20 s`.
 - **Proposal expires (TTL 30 s):** No command is sent (fail-safe). Stop the run, run `.\scripts\between-runs.ps1`, and retry.

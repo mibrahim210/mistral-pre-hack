@@ -171,8 +171,8 @@ def decide_with_meta(evidence: dict, mode: str = "mistral") -> tuple[Decision | 
         decision, error, meta = _call_mistral(evidence, hedge_role="primary")
         if decision is not None:
             langfuse.update_current_span(output=decision.model_dump(), metadata={"hedge_fired": False, "winner": "primary"})
-            return decision, None, {"hedge_fired": False, "winner": "primary", **meta}
-        return None, error, {"hedge_fired": False, "winner": None, **meta}
+            return decision, None, {**meta, "hedge_fired": False, "winner": "primary"}
+        return None, error, {**meta, "hedge_fired": False, "winner": None}
 
     win_lock = threading.Lock()
     winner_box: list[str | None] = [None]
@@ -199,7 +199,7 @@ def decide_with_meta(evidence: dict, mode: str = "mistral") -> tuple[Decision | 
                     output=dec.model_dump(),
                     metadata={"hedge_fired": False, "winner": "primary"},
                 )
-                return dec, None, {"hedge_fired": False, "winner": "primary", **meta}
+                return dec, None, {**meta, "hedge_fired": False, "winner": "primary"}
             # Primary finished early but failed/invalid -> fire one hedge attempt
             f_hedge = submit_attempt(pool, "hedge")
             dec2, err2, meta2 = f_hedge.result()
@@ -208,8 +208,8 @@ def decide_with_meta(evidence: dict, mode: str = "mistral") -> tuple[Decision | 
                     output=dec2.model_dump(),
                     metadata={"hedge_fired": True, "winner": "hedge"},
                 )
-                return dec2, None, {"hedge_fired": True, "winner": "hedge", **meta2}
-            return None, err2 or err, {"hedge_fired": True, "winner": None, **meta2}
+                return dec2, None, {**meta2, "hedge_fired": True, "winner": "hedge"}
+            return None, err2 or err, {**meta2, "hedge_fired": True, "winner": None}
 
         # Primary still pending after hedge_after_s -> fire one identical hedge
         f_hedge = submit_attempt(pool, "hedge")
@@ -229,9 +229,9 @@ def decide_with_meta(evidence: dict, mode: str = "mistral") -> tuple[Decision | 
                         output=dec.model_dump(),
                         metadata={"hedge_fired": True, "winner": wrole},
                     )
-                    return dec, None, {"hedge_fired": True, "winner": wrole, **meta}
+                    return dec, None, {**meta, "hedge_fired": True, "winner": wrole}
                 last_err = err
-        return None, last_err or "agent call failed", {"hedge_fired": True, "winner": None, **last_meta}
+        return None, last_err or "agent call failed", {**last_meta, "hedge_fired": True, "winner": None}
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
