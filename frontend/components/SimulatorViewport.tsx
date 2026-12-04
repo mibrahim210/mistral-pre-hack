@@ -72,6 +72,20 @@ function isCameraFlagEnabled(): boolean {
   return (process.env.NEXT_PUBLIC_SIM_CAMERA ?? "on").toLowerCase() !== "off";
 }
 
+function isSimGradeEnabled(): boolean {
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("grade");
+    if (q === "on" || q === "off") return q === "on";
+    const override = (window as unknown as { __SIM_GRADE_FLAG__?: string })
+      .__SIM_GRADE_FLAG__;
+    if (override !== undefined) {
+      return override.toLowerCase() === "on";
+    }
+  }
+  return (process.env.NEXT_PUBLIC_SIM_GRADE ?? "off").toLowerCase() === "on";
+}
+
 function preloadImage(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const img = new window.Image();
@@ -146,6 +160,7 @@ export function SimulatorViewport({
   const isFake = droneMode === "fake" || Boolean(droneState?.simulated);
   const hasError = Boolean(droneState?.error);
   const [cameraFlagOn, setCameraFlagOn] = useState<boolean>(true);
+  const [gradeOn, setGradeOn] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"overview" | "chase" | "track">("overview");
   const lastCamModeRef = useRef<"overview" | "chase">("overview");
   const [cameraUnavailable, setCameraUnavailable] = useState(false);
@@ -174,6 +189,7 @@ export function SimulatorViewport({
 
   useEffect(() => {
     setCameraFlagOn(isCameraFlagEnabled());
+    setGradeOn(isSimGradeEnabled());
     setLayers(loadLayers());
   }, []);
 
@@ -415,6 +431,10 @@ export function SimulatorViewport({
     const d = new Date(epoch * 1000);
     return d.toISOString().slice(11, 19) + "Z";
   }, [frontTs, chaseFrame?.meta.ts]);
+
+  const imgGradeFilter = gradeOn
+    ? "saturate(0.65) contrast(1.15) hue-rotate(-6deg)"
+    : undefined;
 
   const show3d = canUse3d && viewMode !== "track";
   const disturbanceActive = Boolean(
@@ -891,6 +911,7 @@ export function SimulatorViewport({
                     aria-hidden="true"
                     data-testid="sim-chase-prev-img"
                     className="absolute inset-0 w-full h-full object-cover block"
+                    style={{ filter: imgGradeFilter }}
                   />
                 )}
                 <img
@@ -901,8 +922,20 @@ export function SimulatorViewport({
                   style={{
                     opacity: chaseFadeIn ? 1 : 0,
                     transition: "opacity 300ms ease-out",
+                    filter: imgGradeFilter,
                   }}
                 />
+                {gradeOn && (
+                  <div
+                    data-testid="sim-grade-vignette"
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        "radial-gradient(ellipse at center, rgba(15,23,42,0) 55%, rgba(10,16,28,0.42) 100%)",
+                    }}
+                  />
+                )}
               </div>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2">
@@ -1176,6 +1209,7 @@ export function SimulatorViewport({
                         aria-hidden="true"
                         data-testid="sim-front-prev-img"
                         className="absolute inset-0 w-full h-full object-cover block"
+                        style={{ filter: imgGradeFilter }}
                       />
                     )}
                     <img
@@ -1186,8 +1220,19 @@ export function SimulatorViewport({
                       style={{
                         opacity: frontFadeIn ? 1 : 0,
                         transition: "opacity 300ms ease-out",
+                        filter: imgGradeFilter,
                       }}
                     />
+                    {gradeOn && (
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 pointer-events-none"
+                        style={{
+                          background:
+                            "radial-gradient(ellipse at center, rgba(15,23,42,0) 50%, rgba(10,16,28,0.38) 100%)",
+                        }}
+                      />
+                    )}
                   </>
                 ) : (
                   <div className="w-full h-full flex items-center justify-center font-mono text-mono-sm text-on-header-muted">
@@ -1573,8 +1618,9 @@ export function SimulatorViewport({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           {legendButtons}
           {show3d && (
-            <p className="font-mono text-mono-sm text-text-secondary">
+            <p data-testid="viewport-caption" className="font-mono text-mono-sm text-text-secondary">
               Live AirSim render · simulated drone and corridor · fictional terrain · real Jammertest 2025 RF data
+              {gradeOn ? " · display graded" : ""}
             </p>
           )}
         </div>

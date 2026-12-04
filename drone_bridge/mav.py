@@ -7,6 +7,7 @@ import time
 import itertools
 from contextlib import nullcontext
 from collections import deque
+from pathlib import Path
 
 
 GLITCH = 'SIM_GPS1_GLTCH_X'
@@ -318,6 +319,7 @@ class AirSimTruth:
         self.ew_radius_m = None
         self._scene_ops = deque()
         self._traces = deque(maxlen=60 if traces == 'throttled' else 500)
+        self._spawned_debris = []
         self.thread = threading.Thread(target=self._run,name='airsim-truth',daemon=True)
 
     def start(self):
@@ -370,9 +372,15 @@ class AirSimTruth:
             self._scene_ops.append(('clear_ew_ring',))
         self.wake_event.set()
 
-    def apply_scene_cosmetics(self, tod_on=True, fog=0.08, dust=0.05):
+    def apply_scene_cosmetics(self, tod_on=True, fog=0.08, dust=0.05,
+                              dressing='off', debris=False, hover_ned=None, corridor_yaw_deg=0.0):
         with self.lock:
-            self._scene_ops.append(('cosmetics_on', bool(tod_on), float(fog), float(dust)))
+            self._scene_ops.append((
+                'cosmetics_on', bool(tod_on), float(fog), float(dust),
+                str(dressing).strip().lower(), bool(debris),
+                list(hover_ned) if hover_ned is not None else None,
+                float(corridor_yaw_deg),
+            ))
         self.wake_event.set()
 
     def reset_scene_cosmetics(self):
@@ -429,15 +437,98 @@ class AirSimTruth:
                     client.simPlotLineStrip([airsim.Vector3r(*r0), airsim.Vector3r(*r1)],
                                             [0, 0.5, 1, 1], self.TRACE_THICKNESS, is_persistent=True)
             elif kind == 'cosmetics_on':
-                _, tod_on, fog, dust = op
-                if tod_on:
-                    client.simSetTimeOfDay(True, start_datetime='2025-09-17 16:45:00',
+                tod_on, fog, dust = op[1], op[2], op[3]
+                dressing = op[4] if len(op) > 4 else 'off'
+                debris = op[5] if len(op) > 5 else False
+                hover_ned = op[6] if len(op) > 6 else None
+                corridor_yaw_deg = op[7] if len(op) > 7 else 0.0
+                if dressing == 'ruin':
+                    # Part 4a: overcast dusk + dust/fog tuned to pass overview luminance/contrast gate
+                    client.simSetTimeOfDay(True, start_datetime='2025-09-17 18:15:00',
                                            is_start_datetime_dst=False, celestial_clock_speed=1,
-                                           update_interval_secs=60, move_sun=True)
-                client.simEnableWeather(True)
-                client.simSetWeatherParameter(airsim.WeatherParameter.Fog, fog)
-                client.simSetWeatherParameter(airsim.WeatherParameter.Dust, dust)
+                                           update_interval_secs=60, move_sun=False)
+                    client.simEnableWeather(True)
+                    client.simSetWeatherParameter(airsim.WeatherParameter.Fog, 0.06)
+                    client.simSetWeatherParameter(airsim.WeatherParameter.Dust, 0.20)
+                    # Part 4b: re-texture 10 objects visible in the overview frame (once in /prepare)
+                    assets_dir = Path(__file__).resolve().parents[1] / 'm8_out' / 'scene_assets'
+                    tex_map = [
+                        ('BP_FerrisWheel_2601', 'rusted_metal.png'),
+                        ('SM_Ferris_Buttom_Prefab_Broken_8', 'soot_metal.png'),
+                        ('SM_CarouselA_2', 'rusted_metal.png'),
+                        ('BP_DaisyTop_Rotating_536', 'soot_metal.png'),
+                        ('BP_Boats_10021', 'charred_wood.png'),
+                        ('SM_FenceLargeCircle_36', 'cracked_concrete.png'),
+                        ('SM_DaisyStage_2', 'cracked_concrete.png'),
+                        ('SM_Fence2', 'rusted_metal.png'),
+                        ('SM_Asphalt_Plane2', 'scorched_earth.png'),
+                        ('SM_Asphalt_Plane3', 'scorched_earth.png'),
+                        ('SM_Asphalt_Plane4', 'scorched_earth.png'),
+                    ]
+                    if hasattr(client, 'simSetObjectMaterialFromTexture'):
+                        for obj_name, tex_file in tex_map:
+                            tpath = assets_dir / tex_file
+                            if tpath.exists():
+                                try:
+                                    client.simSetObjectMaterialFromTexture(obj_name, str(tpath.resolve()))
+                                except Exception:
+                                    pass
+                    # Part 4c: seeded debris >= 15 m from hover & outside 10 m-wide corridor (physics off)
+                    if debris and hasattr(client, 'simSpawnObject'):
+                        import random as _rnd
+                        rng = _rnd.Random(8025)
+                        hx = float(hover_ned[0]) if hover_ned else 0.0
+                        hy = float(hover_ned[1]) if hover_ned else 0.0
+                        gz = float(self.ground_z) if self.ground_z is not None else (float(hover_ned[2]) + 20.0 if hover_ned else 3.2)
+                        rad = math.radians(corridor_yaw_deg)
+                        ux, uy = math.cos(rad), math.sin(rad)
+                        debris_assets = [
+                            'SM_Wood_Plank_01', 'SM_Wood_Plank_02', 'SM_Wood_Plank_03',
+                            'SM_Asphalt_Broken_02', 'SM_Fence', 'SM_FencePole', 'SM_SupportPole',
+                        ]
+                        spawned = 0
+                        attempts = 0
+                        while spawned < 14 and attempts < 120:
+                            attempts += 1
+                            x = hx + rng.uniform(-10.0, 55.0)
+                            y = hy + rng.uniform(-28.0, 28.0)
+                            dx, dy = x - hx, y - hy
+                            if math.hypot(dx, dy) < 15.0:
+                                continue
+                            # Perpendicular distance to corridor centerline (must be outside 10 m wide -> >= 6 m)
+                            perp = abs(dx * (-uy) + dy * ux)
+                            if perp < 6.0:
+                                continue
+                            asset = debris_assets[spawned % len(debris_assets)]
+                            yaw_r = rng.uniform(0, 2 * math.pi)
+                            pose = airsim.Pose(
+                                airsim.Vector3r(x, y, gz),
+                                airsim.Quaternionr(0.0, 0.0, math.sin(yaw_r / 2.0), math.cos(yaw_r / 2.0)),
+                            )
+                            scale = airsim.Vector3r(1.0, 1.0, 1.0)
+                            try:
+                                name = client.simSpawnObject(f'm8v_debris_{spawned}', asset, pose, scale, physics_enabled=False)
+                                if name:
+                                    self._spawned_debris.append(name)
+                                    spawned += 1
+                            except Exception:
+                                pass
+                else:
+                    if tod_on:
+                        client.simSetTimeOfDay(True, start_datetime='2025-09-17 16:45:00',
+                                               is_start_datetime_dst=False, celestial_clock_speed=1,
+                                               update_interval_secs=60, move_sun=True)
+                    client.simEnableWeather(True)
+                    client.simSetWeatherParameter(airsim.WeatherParameter.Fog, fog)
+                    client.simSetWeatherParameter(airsim.WeatherParameter.Dust, dust)
             elif kind == 'cosmetics_off':
+                if self._spawned_debris and hasattr(client, 'simDestroyObject'):
+                    for name in list(self._spawned_debris):
+                        try:
+                            client.simDestroyObject(name)
+                        except Exception:
+                            pass
+                    self._spawned_debris.clear()
                 client.simEnableWeather(False)
                 client.simSetTimeOfDay(False)
                 client.simFlushPersistentMarkers()
@@ -633,6 +724,7 @@ class AirSimCamera:
                 },
                 'separation_m': round(float(separation_m), 3) if separation_m is not None else None,
                 'relative_alt_m': round(float(rel_alt), 3) if rel_alt is not None else None,
+                'heading_deg': round(float(s['heading_deg']), 1) if s.get('heading_deg') is not None else None,
                 'disturbance_active': bool(service.active),
             }
             self._cache[name] = (time.perf_counter(), png, meta)

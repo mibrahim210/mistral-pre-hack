@@ -157,3 +157,15 @@ test("M8v Part 3: interpolateNedLinear bounds (linear, max 1 s, no extrapolation
   // Duration capped at 1000 ms
   expect(interpolateNedLinear(from, to, 1000, 5000)).toEqual(to);
 });
+
+test("M8v Part 4d: display grade applies CSS filter + vignette + caption while keeping SVG overlays ungraded", async ({ page }) => {
+  await setupRoutes(page, true);
+  await page.goto("/?grade=on");
+  await expect(page.getByTestId("sim-grade-vignette")).toBeVisible();
+  await expect(page.getByTestId("viewport-caption")).toContainText("· display graded");
+  const imgFilter = await page.getByTestId("sim-chase-img").evaluate((el) => el.style.filter);
+  expect(imgFilter).toContain("saturate(0.65)");
+  expect(imgFilter).toContain("contrast(1.15)");
+  const svgFilter = await page.getByTestId("camera-overlay-svg").evaluate((el) => getComputedStyle(el).filter);
+  expect(svgFilter).toBe("none");
+});

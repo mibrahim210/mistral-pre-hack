@@ -25,6 +25,7 @@ _ENV_KEYS = (
     'BRIDGE_TOKEN', 'BRIDGE_HOST', 'BRIDGE_PORT',
     'BRIDGE_SCENE_YAW_DEG', 'BRIDGE_SCENE_FOG', 'BRIDGE_SCENE_DUST', 'BRIDGE_SCENE_TOD',
     'BRIDGE_SCENE_TRACES', 'BRIDGE_AIRSIM_SERIALIZE',
+    'BRIDGE_SCENE_DRESSING', 'BRIDGE_SCENE_DEBRIS',
 )
 
 
@@ -68,7 +69,16 @@ class Service:
         self.scene_fog = float(cfg.get('fog', 0.08))
         self.scene_dust = float(cfg.get('dust', 0.05))
         self.scene_tod = str(cfg.get('tod', 'on')).strip().lower() not in ('off', '0', 'false', 'no')
-        self.stability_flags = dict(traces=cfg.get('traces', 'on'), serialize=cfg.get('serialize', 'off'))
+        self.scene_dressing = str(cfg.get('dressing', 'off')).strip().lower()
+        if self.scene_dressing not in ('off', 'ruin'):
+            raise ValueError('BRIDGE_SCENE_DRESSING must be off or ruin')
+        self.scene_debris = str(cfg.get('debris', 'off')).strip().lower() in ('on', '1', 'true', 'yes')
+        self.stability_flags = dict(
+            traces=cfg.get('traces', 'on'),
+            serialize=cfg.get('serialize', 'off'),
+            dressing=self.scene_dressing,
+            debris='on' if self.scene_debris else 'off',
+        )
         self.hover_ned = None
         self.first_boot_home_ned = None
         self.op = threading.RLock()
@@ -96,7 +106,7 @@ class Service:
         if self.first_boot_home_ned is None and isinstance(t.get('true_ned'), list) and len(t['true_ned']) == 3:
             self.first_boot_home_ned = list(t['true_ned'])
         sp = self.truth.scene_points() if hasattr(self.truth, 'scene_points') else {}
-        return {k:s[k] for k in ('sitl_ok','mode','armed','relative_alt_m','rc3_override','last_statustext','telemetry_age_s')} | t | dict(
+        return {k:s[k] for k in ('sitl_ok','mode','armed','relative_alt_m','heading_deg','rc3_override','last_statustext','telemetry_age_s') if k in s} | t | dict(
             glitch_m=self.glitch_m,disturbance_active=self.active,disturbance_error=self.ramp_error,
             heartbeat_age_s=s.get('heartbeat_age_s', s.get('telemetry_age_s')),
             pending_restore=self.original is not None, stability_flags=self.stability_flags,
@@ -254,7 +264,14 @@ class Service:
             if self.hover_ned and hasattr(self.truth, 'set_corridor'):
                 self.truth.set_corridor(self.hover_ned, self.scene_yaw_deg)
             if hasattr(self.truth, 'apply_scene_cosmetics'):
-                self.truth.apply_scene_cosmetics(self.scene_tod, self.scene_fog, self.scene_dust)
+                if self.scene_dressing != 'off' or self.scene_debris:
+                    self.truth.apply_scene_cosmetics(
+                        self.scene_tod, self.scene_fog, self.scene_dust,
+                        dressing=self.scene_dressing, debris=self.scene_debris,
+                        hover_ned=self.hover_ned, corridor_yaw_deg=self.scene_yaw_deg,
+                    )
+                else:
+                    self.truth.apply_scene_cosmetics(self.scene_tod, self.scene_fog, self.scene_dust)
             return dict(ok=True,state=st)
 
     def reset(self):
@@ -361,6 +378,8 @@ def create_app(link=None, truth=None, token=None, log_dir=None, step_period=1, c
             'tod': config.get('BRIDGE_SCENE_TOD', 'on'),
             'traces': config.get('BRIDGE_SCENE_TRACES', 'on'),
             'serialize': config.get('BRIDGE_AIRSIM_SERIALIZE', 'off'),
+            'dressing': config.get('BRIDGE_SCENE_DRESSING', 'off'),
+            'debris': config.get('BRIDGE_SCENE_DEBRIS', 'off'),
         }
         if scfg.get('serialize', 'off') not in ('on', 'off'):
             raise ValueError('BRIDGE_AIRSIM_SERIALIZE must be on or off')

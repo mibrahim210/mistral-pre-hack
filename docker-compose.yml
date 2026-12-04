@@ -70,6 +70,7 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
         NEXT_PUBLIC_SIM_CAMERA: ${NEXT_PUBLIC_SIM_CAMERA:-on}
+        NEXT_PUBLIC_SIM_GRADE: ${NEXT_PUBLIC_SIM_GRADE:-off}
     ports:
       - "3000:3000"
     depends_on:
