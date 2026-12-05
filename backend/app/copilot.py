@@ -21,7 +21,11 @@ Keep answers under 120 words unless asked for a report.
 
 DOMAIN BRIEF:
 - ALT_HOLD holds altitude using the barometer, with no GPS position control; it may drift
-  with wind until the operator takes over. LAND descends in place.
+  with wind until the operator takes over. LAND descends in place without relying on GPS.
+- Operational policy: jamming degrades or blocks GNSS and can be overcome by switching to a
+  human operator (favor ALT_HOLD for operator handover). Spoofing risks loss of control via
+  falsified navigation, so the drone must avoid the spoofed area (favor LAND immediately,
+  never RTL).
 - RTL flies to home using the estimated position; under spoofing that position is false,
   so RTL can steer the drone where the attacker wants. RTL is not an allowed action here.
 - Jamming: C/N0 falls across satellites, satellites are lost, no observations. Spoofing:

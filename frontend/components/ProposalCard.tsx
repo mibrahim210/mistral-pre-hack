@@ -167,7 +167,8 @@ export function ProposalCard({
           <p className="font-body text-body-sm text-text-secondary">
             {policy ? <>The agent proposes an action only after {policy.forecast_consecutive} consecutive forecasts with
             q10 below the {threshold?.toFixed(1)} dB-Hz alert threshold within{" "}
-            {horizonS} s, or {policy.signal_loss_s} s of consecutive signal loss.</> : "settings unavailable."} No command is ever
+            {horizonS} s, {policy.signal_loss_s} s of consecutive signal loss, or {policy.capture_min_s} s of
+            suspected spoofer capture.</> : "settings unavailable."} No command is ever
             sent without explicit operator approval.
           </p>
         </div>
@@ -235,6 +236,11 @@ export function ProposalCard({
       text: `No usable C/N0 for ${policy?.signal_loss_s ?? "—"} s or more (loss-of-signal rule, added after the backtest)`,
       time: cutoffStr,
     });
+  } else if (ev.trigger === "capture_suspected") {
+    evidenceRows.push({
+      text: `Spoofer capture suspected (C/N0 above baseline + ${policy?.capture_cn0_margin_db ?? "—"} dB on ≤${policy?.capture_max_sats ?? "—"} satellites for ${policy?.capture_min_s ?? "—"} s)`,
+      time: cutoffStr,
+    });
   }
 
   if (ev.last_60s && ev.last_60s.cn0_mean_60s !== null) {
@@ -266,7 +272,7 @@ export function ProposalCard({
     });
   }
 
-  if (ev.capture_suspected) {
+  if (ev.capture_suspected && ev.trigger !== "capture_suspected") {
     evidenceRows.push({
       text: `Capture flag active (C/N0 above baseline + ${policy?.capture_cn0_margin_db ?? "—"} dB on ≤${policy?.capture_max_sats ?? "—"} satellites for ${policy?.capture_min_s ?? "—"} s)`,
       time: cutoffStr,

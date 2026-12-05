@@ -1,7 +1,8 @@
 """Alert rules (pure logic, no I/O), as frozen in the hackathon doc.
 
 REVIEW raise : q10 below the threshold somewhere in the horizon on 2 consecutive forecasts,
-               OR (post-hoc rule) no usable observations for SIGNAL_LOSS_S seconds in a row.
+               OR (post-hoc rule) no usable observations for SIGNAL_LOSS_S seconds in a row,
+               OR sustained spoofer-capture signature (capture_suspected).
 Clear        : 2 consecutive forecasts with q10 at/above the threshold across the horizon
                AND satellite count back above CLEAR_SATS_FRACTION x baseline AND no capture flag.
 Capture flag : C/N0 above baseline + margin with <= CAPTURE_MAX_SATS satellites for CAPTURE_MIN_S s.
@@ -67,6 +68,8 @@ class AlertMonitor:
         if self._capture_streak >= self.capture_min_s and not self.capture:
             self.capture = True
             events.append({"kind": "capture_suspected", "ts": ts})
+            if not self.active:
+                events.append(self._raise(ts, "capture_suspected"))
         return events
 
     def on_forecast(self, cutoff, q10_min) -> list[dict]:

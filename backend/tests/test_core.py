@@ -71,6 +71,41 @@ def test_capture_flag():
     assert "capture_suspected" in kinds and m.capture
 
 
+def test_capture_suspected_raises_alert_once():
+    m = AlertMonitor(threshold=22.0, capture_min_s=20)
+    warm(m)
+    events = []
+    for i in range(25):
+        events += m.on_observation(T0 + timedelta(seconds=300 + i), 50.0, 4, 0)
+    raised = [e for e in events if e["kind"] == "alert_raised"]
+    assert len(raised) == 1
+    assert raised[0]["reason"] == "capture_suspected"
+    assert m.active and m.capture and m.episode == 1
+    # Alert must not clear while capture flag remains active, even with healthy forecasts.
+    assert m.on_forecast(T0 + timedelta(seconds=330), 40.0) == []
+    assert m.on_forecast(T0 + timedelta(seconds=335), 40.0) == []
+    assert m.active
+    # Once capture ends and satellites recover, alert can clear.
+    end_evs = m.on_observation(T0 + timedelta(seconds=340), 42.0, 11, 0)
+    assert any(e["kind"] == "capture_ended" for e in end_evs) and not m.capture
+    clear_evs = m.on_forecast(T0 + timedelta(seconds=345), 40.0)
+    assert any(e["kind"] == "alert_cleared" for e in clear_evs) and not m.active
+
+
+def test_capture_suspected_no_duplicate_when_already_active():
+    m = AlertMonitor(threshold=22.0, capture_min_s=20)
+    warm(m)
+    m.on_forecast(T0 + timedelta(seconds=100), 18.0)
+    ev = m.on_forecast(T0 + timedelta(seconds=105), 18.0)
+    assert [e["kind"] for e in ev] == ["alert_raised"] and m.episode == 1
+    events = []
+    for i in range(25):
+        events += m.on_observation(T0 + timedelta(seconds=300 + i), 50.0, 4, 0)
+    assert any(e["kind"] == "capture_suspected" for e in events)
+    assert not any(e["kind"] == "alert_raised" for e in events)
+    assert m.capture and m.active and m.episode == 1
+
+
 def _store():
     return ProposalStore(os.path.join(tempfile.mkdtemp(), "a.db"))
 

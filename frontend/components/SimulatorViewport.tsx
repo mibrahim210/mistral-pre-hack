@@ -1543,7 +1543,9 @@ export function SimulatorViewport({
               <span>
                 {lastAlertReason === "signal_loss"
                   ? "Signal lost"
-                  : "Forecast: nav unreliable soon"}
+                  : lastAlertReason === "capture_suspected"
+                    ? "Spoofer capture suspected"
+                    : "Forecast: nav unreliable soon"}
               </span>
             </span>
           )}

@@ -166,3 +166,13 @@ def test_mistral_sdk_text_blocks_and_read_only_request(monkeypatch):
     assert captured["request"]["messages"][0] == {"role": "system", "content": copilot.SYSTEM}
     assert "tools" not in captured["request"]
     assert "actions" not in captured["request"]
+
+
+def test_system_prompt_documents_jamming_vs_spoofing_policy():
+    sys_lower = copilot.SYSTEM.lower()
+    assert "human operator" in sys_lower and "alt_hold" in sys_lower
+    assert "spoofing" in sys_lower and "loss of control" in sys_lower and "avoid the spoofed area" in sys_lower
+    assert "land" in sys_lower and "never rtl" in sys_lower
+    # Read-only and classification-honesty guardrails remain intact.
+    assert "cannot approve, reject or command anything" in sys_lower
+    assert "do not state 'not spoofing' or 'not jamming'" in sys_lower

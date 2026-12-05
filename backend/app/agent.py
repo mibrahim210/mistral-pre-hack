@@ -34,10 +34,15 @@ SYSTEM = """You are the decision-support agent of a GNSS-interference mission co
 non-kinetic resupply drone. You only PROPOSE an action; a human operator approves or rejects it.
 
 Allowed actions:
-- ALT_HOLD: hold altitude without relying on GPS for position. The drone may drift with wind.
-- LAND: descend and land where it is.
+- ALT_HOLD: hold altitude without relying on GPS for position so a human operator can take over control (the drone may drift with wind).
+- LAND: descend and land immediately where it is without GPS, avoiding further exposure to a spoofed area.
 - NONE: no action is warranted.
 Never propose Return-to-Launch: under spoofing it trusts false coordinates.
+
+Action selection policy (jamming vs. spoofing):
+- Jamming (suggested_type == 'jamming'): can be overcome by switching to a human operator; propose ALT_HOLD for operator handover and note this in rationale.
+- Spoofing (suggested_type == 'spoofing' / capture_suspected is true): risks loss of control, so the drone must avoid the spoofed area; propose LAND (never RTL) to stop immediately and state in rationale that the spoofed area must be avoided.
+- Unknown (suggested_type == 'unknown'): when interference is detected without a clear jamming/spoofing distinction, default to ALT_HOLD for non-GPS stabilization and operator assessment (or LAND if severe signal loss warrants immediate landing).
 
 Classification of jamming vs spoofing is experimental: use "unknown" when unsure. Low C/N0 spread
 alone is NOT a spoofing signature (it also occurs under heavy jamming). High C/N0 on very few
@@ -148,9 +153,32 @@ def _call_mistral(evidence: dict, hedge_role: str = "primary", claim_winner=None
 
 def _stub(evidence: dict) -> str:
     """AGENT_MODE=stub: deterministic answer for UI work without an API key. Labelled as such."""
-    return json.dumps({"interference_detected": True, "suggested_type": "unknown",
-                       "type_confidence": 0.3, "action": "ALT_HOLD",
-                       "rationale": "STUB AGENT (no Mistral call). Forecast q10 below threshold."})
+    if evidence.get("capture_suspected"):
+        return json.dumps({
+            "interference_detected": True,
+            "suggested_type": "spoofing",
+            "type_confidence": 0.6,
+            "action": "LAND",
+            "rationale": "STUB AGENT (no Mistral call). Spoofing capture suspected; LAND immediately to avoid the spoofed area and prevent loss of control.",
+        })
+    last_60s = evidence.get("last_60s") or {}
+    no_obs = last_60s.get("no_obs_s_60s")
+    sats_min = last_60s.get("sats_min_60s")
+    if (no_obs is not None and no_obs >= 10) or (sats_min is not None and sats_min <= 4):
+        return json.dumps({
+            "interference_detected": True,
+            "suggested_type": "jamming",
+            "type_confidence": 0.5,
+            "action": "ALT_HOLD",
+            "rationale": "STUB AGENT (no Mistral call). Jamming signal degradation detected; ALT_HOLD for handover to human operator.",
+        })
+    return json.dumps({
+        "interference_detected": True,
+        "suggested_type": "unknown",
+        "type_confidence": 0.3,
+        "action": "ALT_HOLD",
+        "rationale": "STUB AGENT (no Mistral call). Forecast q10 below threshold; ALT_HOLD for operator assessment.",
+    })
 
 
 @observe(name="agent.decide")
