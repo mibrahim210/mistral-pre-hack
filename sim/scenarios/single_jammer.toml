@@ -1,0 +1,25 @@
+# One drone crosses the map from west to east and passes a jammer's danger zone.
+name = "single-jammer"
+seed = 42
+duration_s = 600
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"   # or "dataset" (needs JT_DATASET_ROOT or dataset_root)
+cn0_noise_db = 0.3
+pos_noise_m = 1.5
+
+[[drones]]
+id = "alpha"
+speed_mps = 15
+waypoints = [[300, 2000], [5700, 2000]]
+
+[[jammers]]
+id = "jam-1"
+x = 3000
+y = 2500
+deny_radius_m = 600    # satellites are lost inside this distance
+path_loss_exponent = 3 # ground-level propagation; 2 is free space

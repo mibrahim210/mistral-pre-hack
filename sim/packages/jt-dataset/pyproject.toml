@@ -1,0 +1,16 @@
+[project]
+name = "jt-dataset"
+version = "0.1.0"
+description = "Jammertest 2025 dataset loader"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+    "numpy>=2.0",
+]
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"

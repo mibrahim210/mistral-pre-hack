@@ -1,0 +1,27 @@
+# Validation against Jammertest 1.4.6: a drone that does not move, with a jammer that
+# switches on at 180 s for 600 s (10 minutes, as in the real test).
+name = "static-1.4.6"
+seed = 1
+duration_s = 900
+
+[world]
+width_m = 2000
+height_m = 2000
+
+[gnss]
+source = "dataset"
+dataset_test_id = "1.4.6"
+
+[[drones]]
+id = "static"
+speed_mps = 0
+waypoints = [[1000, 1000]]
+wind_mps = 0
+
+[[jammers]]
+id = "f8-1"
+x = 1300
+y = 1000
+deny_radius_m = 600
+start_s = 180
+end_s = 780

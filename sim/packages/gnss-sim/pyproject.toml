@@ -1,0 +1,18 @@
+[project]
+name = "gnss-sim"
+version = "0.1.0"
+description = "GNSS signal simulator (synthetic and dataset sources)"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+    "jt-dataset",
+    "numpy>=2.0",
+]
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+jt-dataset = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"

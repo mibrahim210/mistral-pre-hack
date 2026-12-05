@@ -1,0 +1,43 @@
+# Three drones, two jammers. One jammer switches on part-way through.
+name = "fleet"
+seed = 7
+duration_s = 900
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+
+[[drones]]
+id = "alpha"
+speed_mps = 15
+waypoints = [[300, 2000], [5700, 2000]]
+
+[[drones]]
+id = "bravo"
+speed_mps = 12
+waypoints = [[300, 600], [3000, 1200], [5700, 600]]
+
+[[drones]]
+id = "charlie"
+speed_mps = 18
+waypoints = [[500, 3600], [2600, 3000], [5200, 3500], [500, 3600]]
+loop = true
+
+[[jammers]]
+id = "jam-north"
+x = 3000
+y = 2700
+deny_radius_m = 600
+path_loss_exponent = 3
+
+[[jammers]]
+id = "jam-south"
+x = 4300
+y = 900
+deny_radius_m = 400
+path_loss_exponent = 3
+start_s = 120
+end_s = 600

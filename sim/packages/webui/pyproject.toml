@@ -1,0 +1,22 @@
+[project]
+name = "webui"
+version = "0.1.0"
+description = "Small web UI: fleet and danger zones"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+    "runner",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.scripts]
+sim-web = "webui.cli:main"
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+runner = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"

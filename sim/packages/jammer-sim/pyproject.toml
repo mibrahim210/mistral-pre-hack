@@ -1,0 +1,15 @@
+[project]
+name = "jammer-sim"
+version = "0.1.0"
+description = "Jammer simulator: position-dependent interference"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+]
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
