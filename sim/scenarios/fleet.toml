@@ -41,3 +41,26 @@ deny_radius_m = 400
 path_loss_exponent = 4
 start_s = 120
 end_s = 600
+
+# Safe zones: where a held drone can be sent back to. Each drone's launch position counts as
+# one too. All three sit outside both jammers' degraded reach (about 1400 m and 930 m).
+# "base-west" is the fleet's base between the launch points. "rally-south" lies below alpha's
+# corridor, closer than its launch point once it is stopped near jam-north. "rally-east" is
+# past both jammers, for a drone stopped on the far side.
+[[safe_zones]]
+id = "base-west"
+x = 400
+y = 1300
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-south"
+x = 1800
+y = 1100
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-east"
+x = 5600
+y = 2700
+radius_m = 150

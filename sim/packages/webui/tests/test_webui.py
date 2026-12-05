@@ -4,7 +4,15 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sim_core import JammerConfig, Scenario, SpooferConfig, WorldSnapshot, load_scenario
+from operator_station.agent import AgentAnswer, IncidentContext
+from sim_core import (
+    JammerConfig,
+    SafeZoneConfig,
+    Scenario,
+    SpooferConfig,
+    WorldSnapshot,
+    load_scenario,
+)
 from webui.app import create_app
 from webui.fake import FakeSimulation
 
@@ -395,3 +403,225 @@ def test_add_drone_errors_and_remove():
 def test_planned_scenario_still_plays_at_once_in_auto_mode():
     with TestClient(create_app(lambda: FakeSimulation(scenario()), autoplay=None)) as c:
         assert snap(c)["status"]["playing"] is True
+
+
+# ---- agent proposals: accept, safe zones, autonomy ---------------------------
+DETOUR = [(900.0, 2800.0), (5700.0, 2000.0)]
+
+
+class FixedAgent:
+    """Answers every incident the same way and remembers what it was asked."""
+
+    name = "fixed"
+    synchronous = True
+
+    def __init__(self, **answer) -> None:
+        self.answer = AgentAnswer(summary="s", explanation="e", request="r", **answer)
+        self.seen: list[IncidentContext] = []
+
+    def analyze(self, ctx: IncidentContext) -> AgentAnswer:
+        self.seen.append(ctx)
+        return self.answer
+
+
+def fake_with(agent: FixedAgent, sc: Scenario | None = None) -> FakeSimulation:
+    sim = FakeSimulation(sc or jammed_scenario())
+    sim._agent = agent
+    return sim
+
+
+def run_until_answered(sim: FakeSimulation, limit: int = 60):
+    """Step until the agent has answered the first incident; returns the stored incident."""
+    for _ in range(limit):
+        sim.step()
+        inc = next(iter(sim._incidents.values()), None)
+        if inc is not None and inc.status != "analyzing":
+            return inc
+    raise AssertionError("no incident was answered")
+
+
+def test_snapshot_lists_configured_safe_zones():
+    sc = scenario()
+    sc.safe_zones = []
+    assert FakeSimulation(sc).step().safe_zones == []
+    sc.safe_zones = [
+        SafeZoneConfig(id="base", x=200, y=300),
+        SafeZoneConfig(id="rally", x=4000, y=3500, radius_m=80),
+    ]
+    with TestClient(create_app(lambda: FakeSimulation(sc), autoplay=False)) as c:
+        want = [
+            {"zone_id": "base", "x": 200, "y": 300, "radius_m": 150},
+            {"zone_id": "rally", "x": 4000, "y": 3500, "radius_m": 80},
+        ]
+        assert snap(c)["data"]["safe_zones"] == want
+        c.post("/api/jammers", json={"id": "jn", "x": 1, "y": 1, "deny_radius_m": 5})
+        assert snap(c)["data"]["safe_zones"] == want  # also after a refresh between ticks
+
+
+def test_fake_gives_the_agent_threat_bounds_and_safe_zones():
+    sc = jammed_scenario()
+    sc.safe_zones = [SafeZoneConfig(id="base", x=200, y=300, radius_m=90)]
+    agent = FixedAgent()
+    sim = fake_with(agent, sc)
+    inc = run_until_answered(sim)
+    [ctx] = agent.seen
+    assert ctx.threat == "jamming" and inc.threat == "jamming"
+    assert (ctx.world_width_m, ctx.world_height_m) == (sc.world.width_m, sc.world.height_m)
+    zones = {z.zone_id: (z.x, z.y, z.radius_m) for z in ctx.safe_zones}
+    assert zones == {"base": (200, 300, 90), "launch-alpha": (300, 2000, 150)}
+    assert inc.agent == "fixed" and (inc.summary, inc.explanation, inc.request) == ("s", "e", "r")
+    # the launch position is not a configured zone: it is not drawn on the map
+    assert [z.zone_id for z in sim.snapshot().safe_zones] == ["base"]
+
+
+def test_fake_threat_is_set_when_the_incident_opens():
+    sim = FakeSimulation(spoof_scenario())
+    while not sim._incidents:
+        sim.step()
+    [inc] = sim.snapshot().incidents
+    assert inc.status == "analyzing" and inc.threat == "spoofing" and inc.action is None
+
+
+def test_fake_records_the_agent_proposal():
+    agent = FixedAgent(
+        action="return_to_safe_zone",
+        waypoints=[(300, 2000)],
+        safe_zone_id="launch-alpha",
+        avoid_x=1000,
+        avoid_y=2000,
+        avoid_radius_m=300,
+    )
+    inc = run_until_answered(fake_with(agent))
+    assert inc.status == "awaiting_route" and inc.action == "return_to_safe_zone"
+    assert inc.proposed_route == [(300.0, 2000.0)] and inc.safe_zone_id == "launch-alpha"
+    assert (inc.avoid_x, inc.avoid_y, inc.avoid_radius_m) == (1000, 2000, 300)
+    assert inc.applied_action is None and inc.new_route is None
+    WorldSnapshot.model_validate(fake_with(agent).step().model_dump(mode="json"))
+
+
+@pytest.mark.parametrize("waypoints", [None, []])
+def test_fake_route_action_without_waypoints_is_a_hold(waypoints):
+    agent = FixedAgent(action="reroute", waypoints=waypoints, safe_zone_id="base")
+    sim = fake_with(agent)
+    inc = run_until_answered(sim)
+    assert inc.status == "awaiting_route" and inc.action == "hold"
+    assert inc.proposed_route is None and inc.safe_zone_id is None
+    with pytest.raises(ValueError):
+        sim.accept_proposal(inc.incident_id)
+
+
+def test_fake_accept_reroutes_the_drone_and_resolves_the_incident():
+    sim = fake_with(FixedAgent(action="reroute", waypoints=DETOUR))
+    inc = run_until_answered(sim)
+    assert sim.snapshot().drones[0].state.mode == "HOLD"
+    with pytest.raises(KeyError):
+        sim.accept_proposal("nope")
+    sim.accept_proposal(inc.incident_id)
+    [got] = sim.snapshot().incidents
+    assert got.status == "resolved" and got.applied_action == "reroute"
+    assert got.new_route == DETOUR and got.resolved_ts is not None
+    view = sim.snapshot().drones[0]
+    assert view.waypoints == DETOUR and view.target_index == 0
+    y0 = view.state.y
+    view = sim.step().drones[0]
+    assert view.state.mode == "MISSION" and view.state.y > y0
+    with pytest.raises(ValueError):  # already resolved
+        sim.accept_proposal(inc.incident_id)
+
+
+def test_fake_accept_needs_an_answered_incident_with_a_route():
+    sim = fake_with(FixedAgent(action="hold"))
+    while not sim._incidents:
+        sim.step()
+    [inc] = sim._incidents.values()
+    assert inc.status == "analyzing"
+    with pytest.raises(ValueError):
+        sim.accept_proposal(inc.incident_id)
+    inc = run_until_answered(sim)
+    assert inc.status == "awaiting_route" and inc.action == "hold"
+    with pytest.raises(ValueError):
+        sim.accept_proposal(inc.incident_id)
+    assert inc.status == "awaiting_route" and inc.applied_action is None
+    assert sim.step().drones[0].state.mode == "HOLD"
+
+
+def test_fake_manual_route_leaves_applied_action_unset():
+    sim = fake_with(FixedAgent(action="reroute", waypoints=DETOUR))
+    inc = run_until_answered(sim)
+    sim.set_route("alpha", [(900.0, 1200.0), (5700.0, 2000.0)])
+    assert inc.status == "resolved" and inc.applied_action is None
+    assert inc.new_route == [(900.0, 1200.0), (5700.0, 2000.0)]
+    assert inc.action == "reroute" and inc.proposed_route == DETOUR  # the proposal is kept
+
+
+def test_fake_execute_mode_applies_a_route_proposal_at_once():
+    sc = jammed_scenario()
+    sc.operator.agent_autonomy = "execute"
+    sim = fake_with(FixedAgent(action="return_to_safe_zone", waypoints=[(300, 2000)]), sc)
+    inc = run_until_answered(sim)
+    assert inc.status == "resolved" and inc.applied_action == "return_to_safe_zone"
+    assert inc.new_route == [(300.0, 2000.0)]
+    view = sim.snapshot().drones[0]
+    assert view.state.mode == "MISSION" and view.waypoints == [(300.0, 2000.0)]
+
+
+def test_fake_execute_mode_leaves_a_hold_to_the_operator():
+    sc = jammed_scenario()
+    sc.operator.agent_autonomy = "execute"
+    sim = fake_with(FixedAgent(action="hold"), sc)
+    inc = run_until_answered(sim)
+    assert inc.status == "awaiting_route" and inc.applied_action is None
+    assert sim.step().drones[0].state.mode == "HOLD"
+
+
+def test_accept_endpoint():
+    with incident_client() as c:
+        sim = c.app.state.runtime.sim
+        for _ in range(30):
+            step(c)
+            if snap(c)["data"]["incidents"]:
+                break
+        inc_id = snap(c)["data"]["incidents"][0]["incident_id"]
+        assert c.post("/api/incidents/nope/accept").status_code == 404
+        assert c.post(f"/api/incidents/{inc_id}/accept").status_code == 409  # still analyzing
+        step(c, 4)
+        stored = sim._incidents[inc_id]
+        assert stored.status == "awaiting_route"
+        # whatever the stub chose, make it a hold: nothing to accept
+        stored.action, stored.proposed_route = "hold", None
+        r = c.post(f"/api/incidents/{inc_id}/accept")
+        assert r.status_code == 409 and "no proposed route" in r.json()["detail"]
+        stored.action, stored.proposed_route = "reroute", list(DETOUR)
+        r = c.post(f"/api/incidents/{inc_id}/accept")
+        assert r.status_code == 200
+        assert r.json() == {
+            "incident_id": inc_id,
+            "status": "resolved",
+            "action": "reroute",
+            "waypoints": [[900.0, 2800.0], [5700.0, 2000.0]],
+        }
+        body = snap(c)["data"]  # refreshed without a step
+        [inc] = body["incidents"]
+        assert inc["status"] == "resolved" and inc["applied_action"] == "reroute"
+        assert inc["new_route"] == [[900.0, 2800.0], [5700.0, 2000.0]]
+        assert body["drones"][0]["waypoints"] == [[900.0, 2800.0], [5700.0, 2000.0]]
+        assert c.post(f"/api/incidents/{inc_id}/accept").status_code == 409  # already resolved
+        step(c)
+        assert snap(c)["data"]["drones"][0]["state"]["mode"] == "MISSION"
+
+
+def test_accept_is_broadcast():
+    with incident_client() as c:
+        sim = c.app.state.runtime.sim
+        step(c, 40)
+        [stored] = sim._incidents.values()
+        if stored.status != "awaiting_route":  # the stub may already act on its own
+            pytest.skip("incident not waiting")
+        stored.action, stored.proposed_route = "return_to_safe_zone", [(300.0, 2000.0)]
+        with c.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            r = c.post(f"/api/incidents/{stored.incident_id}/accept")
+            assert r.json()["action"] == "return_to_safe_zone"
+            assert r.json()["waypoints"] == [[300.0, 2000.0]]
+            [inc] = ws.receive_json()["data"]["incidents"]
+            assert inc["status"] == "resolved" and inc["applied_action"] == "return_to_safe_zone"

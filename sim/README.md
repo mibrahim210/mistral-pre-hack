@@ -73,18 +73,44 @@ detect_every_s = 5
 forecaster = "timestral"  # or "naive" (no model)
 ```
 
-## Stopping a drone and asking for a new route
+## Stopping a drone and deciding what it does next
 
 When the operator raises a fresh alert on a drone flying its mission, it sends it `HOLD` and opens
-an incident. An agent then explains, from the drone's itinerary, its reported hold position, the
-alerts and a summary of its recent telemetry, what the problem is, where on the route it happened
-and which zone to avoid, and asks the operator for a new itinerary. The incident is `analyzing`
-until the answer arrives, then `awaiting_route`. Sending the drone a route (`REROUTE`) resolves it;
-dismissing it as a false alarm can resume the drone on its route.
+an incident. An agent is then briefed in plain language: "Drone alpha is caught in jamming, holding
+at reported position (x, y)", followed by its old trajectory, the safe zones, the map bounds, the
+alerts and a summary of its recent telemetry. It explains what the problem is, where on the route
+it happened and which zone to avoid, and decides one of three actions:
+
+| Action | What it proposes |
+|---|---|
+| `reroute` | A new trajectory to the mission's destination that stays clear of the estimated interference zone |
+| `return_to_safe_zone` | A trajectory back to the closest safe zone |
+| `hold` | Nothing: the drone stays stopped where it is |
+
+Under spoofing the reported positions cannot be trusted, so the agent sends the drone back to a
+safe zone. Under jamming it detours to the destination when a clear path exists, otherwise it
+returns. It holds when neither is viable. Every position the agent sees is what the drone
+reported, never the truth.
+
+The model's route is not taken on trust: a local geometric planner checks it (inside the map,
+clear of the zone to avoid, ending where the action says) and repairs or replaces it when needed.
+
+The incident is `analyzing` until the answer arrives, then `awaiting_route`, with the proposed
+route drawn on the map. The operator then has three choices:
+
+- accept the proposal with one click ("Accept" on the incident, or
+  `POST /api/incidents/{id}/accept`): the route is sent to the drone and the incident is resolved;
+- draw a different route for the drone (`REROUTE`), which also resolves it;
+- dismiss the incident as a false alarm, which can resume the drone on its old route.
+
+With `agent_autonomy = "execute"` the station does not wait: it applies a proposed route itself
+as soon as the agent answers. A `hold` proposes no route, so the drone stays stopped and the
+incident stays open for the operator either way.
 
 The agent is Mistral (chat completions, JSON mode) when `MISTRAL_API_KEY` is set in `.env` or the
-environment, otherwise a local stub, labelled as such. The call runs beside the tick loop; if it
-fails or times out the stub answers instead. Settings:
+environment, otherwise a local stub, labelled as such, which makes the same decision from the
+same rules. The call runs beside the tick loop; if it fails or times out the stub answers
+instead. Settings:
 
 ```toml
 [operator]
@@ -92,7 +118,26 @@ auto_hold = true          # stop a drone on a fresh alert and open an incident
 agent = "auto"            # auto | mistral | stub | off
 agent_model = "mistral-large-latest"   # default: $MISTRAL_MODEL, else this
 agent_timeout_s = 60
+agent_autonomy = "propose"   # propose: the operator accepts | execute: applied at once
 ```
+
+### Safe zones
+
+A safe zone is a place a drone in trouble can be sent back to: a base, a rally point. A scenario
+declares them as `[[safe_zones]]` tables, and they are drawn on the map:
+
+```toml
+[[safe_zones]]
+id = "rally-south"
+x = 1800
+y = 1100
+radius_m = 150            # default
+```
+
+Every drone's launch position is also a safe zone (`launch-<drone_id>`), so a scenario that
+declares none still has somewhere to return to. Put zones outside every jammer's and spoofer's
+reach; the scenarios in `scenarios/` have a base near the start positions and rally points off
+the threatened routes, so the closest zone is not always the launch point.
 
 A drone configured with a single waypoint is parked there (`ARRIVED`) until it is sent a route;
 `scenarios/planning.toml` starts that way.
@@ -117,9 +162,9 @@ Either is active from that moment and is also lost on Reset.
 | `jt-dataset` | Read-only loader for the Jammertest 2025 recordings |
 | `telemetry-store` | ClickHouse (or in-memory) store for telemetry and anomalies; `sim-db` command |
 | `detector` | Timestral forecast compared with what was observed |
-| `operator-station` | The operator: stores telemetry, runs the detector, raises alerts, stops drones, asks the incident agent, sends routes |
+| `operator-station` | The operator: stores telemetry, runs the detector, raises alerts, stops drones, asks the incident agent what to do, checks its route, sends routes |
 | `runner` | Builds a simulation from a scenario file and runs the tick loop |
-| `webui` | Map of the fleet and the danger zones, with run controls |
+| `webui` | Map of the fleet, the danger zones and the safe zones, with run controls and incident handling |
 
 ## One tick
 
@@ -135,4 +180,6 @@ danger zone it dead-reckons and drifts.
 ## Scenario files
 
 See `scenarios/`. A jammer is defined by `power_w`, or by `deny_radius_m` (the distance inside
-which satellites are lost), from which the power is derived.
+which satellites are lost), from which the power is derived. Safe zones (`[[safe_zones]]`) and
+the agent's settings (`[operator]`) are described under
+[Stopping a drone and deciding what it does next](#stopping-a-drone-and-deciding-what-it-does-next).

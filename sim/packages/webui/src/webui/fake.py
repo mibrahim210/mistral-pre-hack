@@ -4,18 +4,28 @@ Honours the same interface as the real simulation (see ``webui.app.SimLike``) an
 plausible snapshots: drones follow their waypoints, signal quality drops near jammers, and the
 estimated position drifts from the truth when there is no fix. With ``operator.auto_hold`` a
 drone that raises a fresh anomaly while flying its mission is held and an incident is opened;
-the local stub agent "answers" a few ticks later.
+the local stub agent "answers" a few ticks later with an action and, unless it is "hold", a
+proposed route; the operator accepts it (``accept_proposal``) or, with
+``operator.agent_autonomy = "execute"``, it is applied at once.
 """
 
 from __future__ import annotations
 
+import contextlib
 import math
 import random
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from operator_station.agent import IncidentContext, StubAgent, summarize_telemetry
+from operator_station.agent import (
+    AgentAnswer,
+    IncidentAgent,
+    IncidentContext,
+    StubAgent,
+    summarize_telemetry,
+    threat_of,
+)
 from sim_core import (
     Anomaly,
     BandInterference,
@@ -27,6 +37,7 @@ from sim_core import (
     Interference,
     JammerConfig,
     JammerInfo,
+    SafeZoneInfo,
     Scenario,
     SpoofEffect,
     SpooferConfig,
@@ -46,6 +57,7 @@ ALERT_LOG_MAX = 50
 AGENT_TICKS = 3  # an incident stays "analyzing" this many ticks
 HISTORY_ROWS = 120  # telemetry kept per drone for the stub agent
 INCIDENTS_SHOWN = 20
+ROUTE_ACTIONS = ("reroute", "return_to_safe_zone")  # agent actions that come with a route
 # signal -> (nominal level, half width of the forecast band)
 BASELINE = {"avg_cn0": (NOMINAL_CN0, 1.6), "cn0_std": (2.0, 0.8), "sat_count": (float(N_SATS), 3.0)}
 
@@ -98,6 +110,7 @@ class FakeSimulation:
         self._incidents: dict[str, Incident] = {}
         self._open: dict[str, str] = {}  # drone_id -> open incident id
         self._agent_wait: dict[str, int] = {}  # incident id -> ticks left "analyzing"
+        self._agent: IncidentAgent = StubAgent()
 
     @staticmethod
     def _make_drone(cfg: DroneConfig, seed: int) -> _Drone:
@@ -196,6 +209,17 @@ class FakeSimulation:
             inc = self._incidents[incident_id]
             inc.status, inc.resolved_ts, inc.new_route = "resolved", self.now, list(d.route)
 
+    def accept_proposal(self, incident_id: str) -> None:
+        """Send the drone the route the agent proposed; resolves the incident."""
+        inc = self._incidents[incident_id]  # KeyError when unknown
+        if inc.status != "awaiting_route":
+            raise ValueError(f"incident {incident_id} is {inc.status}: no proposal to accept")
+        if inc.action not in ROUTE_ACTIONS or not inc.proposed_route:
+            raise ValueError(f"incident {incident_id} has no proposed route")
+        action = inc.action
+        self.set_route(inc.drone_id, list(inc.proposed_route))  # resolves the incident
+        inc.applied_action = action
+
     def dismiss_incident(self, incident_id: str, resume: bool = True) -> None:
         inc = self._incidents[incident_id]  # KeyError when unknown
         if inc.status not in ("analyzing", "awaiting_route"):
@@ -232,10 +256,17 @@ class FakeSimulation:
             update={
                 "jammers": self._jammer_info(self._last.ts),
                 "spoofers": self._spoofer_info(self._last.ts),
+                "safe_zones": self._safe_zone_info(),
                 "drones": drones,
                 "incidents": self._incident_list(),
             }
         )
+
+    def _safe_zone_info(self) -> list[SafeZoneInfo]:
+        return [
+            SafeZoneInfo(zone_id=z.id, x=z.x, y=z.y, radius_m=z.radius_m)
+            for z in self.scenario.safe_zones
+        ]
 
     def _spoofer_active(self, s: SpooferConfig, ts: float) -> bool:
         return ts >= s.start_s and (s.end_s is None or ts < s.end_s)
@@ -322,6 +353,7 @@ class FakeSimulation:
             drones=views,
             jammers=self._jammer_info(ts),
             spoofers=self._spoofer_info(ts),
+            safe_zones=self._safe_zone_info(),
             alerts=list(self._alerts),
             incidents=self._incident_list(),
             store="memory",
@@ -501,6 +533,7 @@ class FakeSimulation:
         if open_id is not None:
             inc = self._incidents[open_id]
             inc.anomalies = [*inc.anomalies, *fresh]
+            inc.threat = threat_of(inc.anomalies)
             return
         if not self.scenario.operator.auto_hold or d.mode != "MISSION":
             return
@@ -516,6 +549,7 @@ class FakeSimulation:
             hold_y=tel.y,
             route=list(d.route),
             target_index=tel.target_index,
+            threat=threat_of(fresh),
         )
         self._open[d.cfg.id] = incident_id
         self._agent_wait[incident_id] = AGENT_TICKS
@@ -528,7 +562,8 @@ class FakeSimulation:
             del self._agent_wait[incident_id]
             inc = self._incidents[incident_id]
             d = self._drones[inc.drone_id]
-            answer = StubAgent().analyze(
+            lx, ly = d.cfg.waypoints[0]
+            answer = self._agent.analyze(
                 IncidentContext(
                     drone_id=inc.drone_id,
                     ts=inc.opened_ts,
@@ -538,13 +573,41 @@ class FakeSimulation:
                     hold_y=inc.hold_y,
                     anomalies=inc.anomalies,
                     telemetry=summarize_telemetry(list(d.history)),
+                    threat=threat_of(inc.anomalies),
+                    world_width_m=self.scenario.world.width_m,
+                    world_height_m=self.scenario.world.height_m,
+                    safe_zones=[
+                        *self._safe_zone_info(),
+                        SafeZoneInfo(zone_id=f"launch-{inc.drone_id}", x=lx, y=ly),
+                    ],
                 )
             )
-            inc.agent = "stub"
-            for key, value in answer.model_dump().items():
-                setattr(inc, key, value)
-            if inc.status == "analyzing":
-                inc.status = "awaiting_route"
+            inc.agent = self._agent.name
+            self._record_answer(inc, answer)
+            if inc.status != "analyzing":
+                continue  # dismissed meanwhile: the answer is kept for the record only
+            inc.status = "awaiting_route"
+            if self.scenario.operator.agent_autonomy == "execute" and inc.proposed_route:
+                # a drone that cannot take the route leaves the proposal waiting
+                with contextlib.suppress(ValueError):
+                    self.accept_proposal(incident_id)
+
+    @staticmethod
+    def _record_answer(inc: Incident, answer: AgentAnswer) -> None:
+        inc.summary, inc.explanation, inc.request = (
+            answer.summary,
+            answer.explanation,
+            answer.request,
+        )
+        inc.avoid_x, inc.avoid_y = answer.avoid_x, answer.avoid_y
+        inc.avoid_radius_m = answer.avoid_radius_m
+        if answer.action in ROUTE_ACTIONS and answer.waypoints:
+            inc.action = answer.action
+            inc.proposed_route = [(float(x), float(y)) for x, y in answer.waypoints]
+            zone = answer.safe_zone_id if answer.action == "return_to_safe_zone" else None
+            inc.safe_zone_id = zone
+        else:  # "hold", or a route action that came without a route
+            inc.action, inc.proposed_route, inc.safe_zone_id = "hold", None, None
 
     def _incident_list(self) -> list[Incident]:
         items = list(self._incidents.values())

@@ -16,6 +16,7 @@
   let pendingDraw = null;  // id of a drone just placed: draw its itinerary once it is in a snapshot
   let drawing = null;      // itinerary draw mode: { id, pts: [[x, y]...], cursor: [x, y]|null, busy }
   let incErr = {};         // incident_id -> inline error text
+  let accepting = {};      // incident_id -> true while its accept request is in flight
   let lastIncSig = "";
   let connected = false;
   const trails = {};       // drone_id -> [[x, y], ...]
@@ -48,7 +49,7 @@
     const s = getComputedStyle(document.documentElement);
     for (const k of ["bg", "panel", "text", "muted", "border", "accent", "grid", "grid-strong",
       "map-bg", "map-edge", "ok", "warn", "crit", "deny", "deny-fill", "degrade",
-      "degrade-fill", "inactive", "route", "spoof", "spoof-fill", "band", "forecast", "font"]) {
+      "degrade-fill", "inactive", "route", "spoof", "spoof-fill", "safe", "safe-fill", "proposal", "band", "forecast", "font"]) {
       css[k] = s.getPropertyValue("--" + k).trim();
     }
   }
@@ -78,7 +79,7 @@
     if (data.ts < lastTs) { // reset
       for (const o of [trails, observed, segments, spans]) for (const k in o) delete o[k];
       lastAlertSig = "";
-      drawing = null; incErr = {}; lastIncSig = "";
+      drawing = null; incErr = {}; accepting = {}; lastIncSig = "";
       adding = false; pendingDraw = null;
     }
     lastTs = data.ts;
@@ -335,10 +336,12 @@
     ctx.beginPath(); ctx.rect(ox, oy, mw, mh); ctx.clip();
 
     if (snap) {
+      for (const z of safeZones()) drawSafeZone(z, X, Y, scale);
       for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
       for (const s of snap.spoofers || []) drawSpooferZone(s, X, Y, scale);
       for (const inc of openIncidents()) drawAvoidZone(inc, X, Y, scale);
       for (const v of snap.drones) drawRoute(v, X, Y);
+      for (const inc of openIncidents()) drawProposal(inc, X, Y);
       for (const v of snap.drones) drawDrone(v, X, Y);
       for (const inc of openIncidents()) drawHoldMarker(inc, X, Y);
       if (drawing) drawDraft(X, Y);
@@ -687,6 +690,26 @@
   const isGone = (v) => /LAND/i.test(v.state.mode || "");
   const dronePos = (v) => (v.telemetry ? [v.telemetry.x, v.telemetry.y] : [v.state.x, v.state.y]);
   const hasAvoid = (i) => i && i.avoid_x != null && i.avoid_y != null && i.avoid_radius_m != null;
+  const safeZones = () => (snap && Array.isArray(snap.safe_zones) ? snap.safe_zones : []);
+  const proposedRoute = (i) => (i && Array.isArray(i.proposed_route) ? i.proposed_route : []);
+  const THREAT_LABEL = { jamming: "Jamming", spoofing: "Spoofing", interference: "Interference" };
+  const threatPill = (t) => (t === "spoofing" ? "pill-spoof" : t === "interference" ? "pill-warn" : "pill-critical");
+  // the agent's proposal can be applied as it is: a route action that comes with a trajectory
+  const canAccept = (i) => i.status === "awaiting_route" && proposedRoute(i).length > 0 &&
+    (i.action === "reroute" || i.action === "return_to_safe_zone");
+  function proposalText(i) {
+    const n = proposedRoute(i).length;
+    if (i.action === "reroute") return "Proposed: new trajectory" + (n ? " (" + n + (n === 1 ? " waypoint)" : " waypoints)") : "");
+    if (i.action === "return_to_safe_zone") return "Proposed: return to safe zone" + (i.safe_zone_id ? " " + i.safe_zone_id : "");
+    if (i.action === "hold") return "Recommended: hold position";
+    return "";
+  }
+  function appliedText(i) {
+    if (i.applied_action === "reroute") return "agent's trajectory applied";
+    if (i.applied_action === "return_to_safe_zone") return "returned to safe zone" + (i.safe_zone_id ? " " + i.safe_zone_id : "");
+    if (i.applied_action) return "agent's proposal applied";
+    return i.status === "resolved" ? "operator's own route" : "";
+  }
 
   function segHitsCircle(a, b, cx, cy, r) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -718,6 +741,41 @@
     ctx.fillStyle = css.crit; ctx.font = "700 11px " + css.font; ctx.textAlign = "center";
     ctx.fillText("AVOID " + Math.round(inc.avoid_radius_m) + " m", cx, cy + 4);
     ctx.restore();
+  }
+
+  function drawSafeZone(z, X, Y, scale) {
+    const cx = X(z.x), cy = Y(z.y), r = z.radius_m * scale;
+    ctx.lineWidth = 1.5; ctx.fillStyle = css["safe-fill"]; ctx.strokeStyle = css.safe;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = css.safe; ctx.font = "600 11px " + css.font; ctx.textAlign = "center";
+    ctx.fillText(z.zone_id, cx, r > 16 ? cy - r + 13 : cy - r - 5);
+    ctx.textAlign = "left";
+  }
+
+  // the agent's proposed trajectory: hold position -> waypoints, not flown yet
+  function drawProposal(inc, X, Y) {
+    const wps = proposedRoute(inc);
+    if (!wps.length) return;
+    const v = droneById(inc.drone_id);
+    const start = inc.hold_x != null && inc.hold_y != null ? [inc.hold_x, inc.hold_y] : v ? [v.state.x, v.state.y] : null;
+    if (!start) return;
+    const pts = [start, ...wps].map(([x, y]) => [X(x), Y(y)]);
+    ctx.save();
+    ctx.strokeStyle = css.proposal; ctx.fillStyle = css.proposal; ctx.lineJoin = "round";
+    ctx.lineWidth = selected === inc.drone_id ? 3 : 2; ctx.setLineDash([9, 6]);
+    ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    ctx.setLineDash([]);
+    for (let i = 1; i < pts.length - 1; i++) {
+      ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], 3.5, 0, 2 * Math.PI); ctx.fill();
+    }
+    // arrow head on the last leg
+    const [ex, ey] = pts[pts.length - 1], [px, py] = pts[pts.length - 2];
+    ctx.translate(ex, ey); ctx.rotate(Math.atan2(ey - py, ex - px));
+    ctx.strokeStyle = css["map-bg"]; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(2, 0); ctx.lineTo(-11, 6); ctx.lineTo(-11, -6); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = css.proposal; ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
+    ctx.fillText("proposed " + inc.drone_id, (ex + px) / 2 + 8, (ey + py) / 2 - 7); // mid last leg: clear of the end marker
   }
 
   function drawHoldMarker(inc, X, Y) {
@@ -972,7 +1030,8 @@
     const all = allIncidents();
     panel.hidden = !all.length;
     const sig = JSON.stringify([all.map((i) => [i.incident_id, i.status, i.summary, i.explanation, i.request,
-      i.agent, i.avoid_radius_m, (i.anomalies || []).length]), selected, incErr, drawing ? drawing.id : null]);
+      i.agent, i.avoid_radius_m, (i.anomalies || []).length, i.threat, i.action, i.proposed_route,
+      i.safe_zone_id, i.applied_action]), selected, incErr, accepting, drawing ? drawing.id : null]);
     if (sig === lastIncSig) return;
     lastIncSig = sig;
     const open = $("incidents-open"), closed = $("incidents-closed");
@@ -988,6 +1047,8 @@
       const row = el("div", "inc-closed");
       row.append(el("strong", null, inc.drone_id), el("span", "muted", " " + fmtTime(inc.opened_ts) + " "),
         el("span", "pill pill-muted", inc.status));
+      const how = appliedText(inc);
+      if (how) row.append(" ", el("span", "pill " + (inc.applied_action ? "pill-proposal" : "pill-muted"), how));
       if (inc.summary) row.append(el("span", "muted inc-closed-sum", " " + inc.summary));
       row.addEventListener("click", () => { selected = inc.drone_id; refreshSelection(); });
       closed.appendChild(row);
@@ -1008,6 +1069,13 @@
       if (inc.summary) card.appendChild(el("p", "inc-summary", inc.summary));
       if (inc.explanation) card.appendChild(el("p", "inc-expl", inc.explanation));
       if (inc.request) card.appendChild(el("p", "inc-request", inc.request));
+      const rec = proposalText(inc);
+      if (inc.threat || rec) {
+        const p = el("p", "inc-proposal");
+        if (inc.threat) p.append(el("span", "muted", "Caught in "), el("span", "pill " + threatPill(inc.threat), THREAT_LABEL[inc.threat] || inc.threat));
+        if (rec) p.append(el("strong", null, rec));
+        card.appendChild(p);
+      }
       if (inc.agent) card.appendChild(el("p", "muted small", "by " + inc.agent));
     }
     const an = inc.anomalies || [];
@@ -1026,13 +1094,31 @@
       b.addEventListener("click", (e) => { e.stopPropagation(); fn(b); });
       return b;
     };
+    const accept = canAccept(inc);
+    if (accept) {
+      const b = mk(inc.action === "reroute" ? "Apply new trajectory" : "Return to " + (inc.safe_zone_id || "safe zone"),
+        "primary", () => acceptProposal(inc));
+      b.disabled = !!accepting[inc.incident_id];
+      if (b.disabled) b.textContent = "Applying…";
+      acts.append(b);
+    }
     acts.append(
-      mk("Draw new itinerary", "primary", () => startDraw(inc.drone_id)),
+      mk("Draw new itinerary", accept ? "" : "primary", () => startDraw(inc.drone_id)),
       mk("Dismiss & resume", "", (b) => dismiss(inc, true, b)),
       mk("Dismiss, stay held", "secondary", (b) => dismiss(inc, false, b)));
     card.appendChild(acts);
     if (incErr[inc.incident_id]) card.appendChild(el("p", "inline-error", incErr[inc.incident_id]));
     return card;
+  }
+
+  async function acceptProposal(inc) {
+    const id = inc.incident_id;
+    if (accepting[id]) return;
+    accepting[id] = true; updateIncidents();
+    const res = await postJson("/api/incidents/" + encodeURIComponent(id) + "/accept");
+    delete accepting[id];
+    if (res.ok) delete incErr[id]; else incErr[id] = res.error;
+    lastIncSig = ""; updateIncidents();
   }
 
   async function dismiss(inc, resume, btn) {

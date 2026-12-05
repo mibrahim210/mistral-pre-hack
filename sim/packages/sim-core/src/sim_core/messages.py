@@ -17,6 +17,14 @@ FlightMode = Literal["MISSION", "HOLD", "LANDING", "LANDED", "ARRIVED"]
 CommandAction = Literal["HOLD", "RESUME", "LAND", "REROUTE"]
 AnomalyKind = Literal["jamming_suspected", "spoofing_suspected", "signal_loss", "anomaly"]
 IncidentStatus = Literal["analyzing", "awaiting_route", "resolved", "dismissed"]
+# What the drone is caught in, as far as the operator can tell from the anomalies.
+Threat = Literal["jamming", "spoofing", "interference"]
+# What the incident agent recommends for a held drone:
+# - "reroute": fly ``proposed_route``, a new trajectory to the mission's destination that stays
+#   clear of the estimated zone;
+# - "return_to_safe_zone": fly ``proposed_route`` back to the closest safe zone;
+# - "hold": stay stopped where it is (no route is proposed).
+AgentAction = Literal["reroute", "hold", "return_to_safe_zone"]
 
 
 class DroneState(BaseModel):
@@ -134,6 +142,15 @@ class SpooferInfo(BaseModel):
     radius_m: float  # inside: receivers are captured
 
 
+class SafeZoneInfo(BaseModel):
+    """A place known to be safe for a drone to fly back to and wait at (base, rally point)."""
+
+    zone_id: str
+    x: float
+    y: float
+    radius_m: float = 150.0
+
+
 class RunInfo(BaseModel):
     """Identifies one simulation run in the store and maps simulated time to real time."""
 
@@ -175,9 +192,11 @@ class ForecastBand(BaseModel):
 class Incident(BaseModel):
     """The operator stopped a drone on an anomaly and needs a new itinerary for it.
 
-    ``analyzing`` while the agent works on an explanation, then ``awaiting_route``. Sending the
-    drone a route resolves it; the operator may also dismiss it as a false alarm. Positions are
-    what the drone reported, never the truth.
+    ``analyzing`` while the agent works on an explanation, then ``awaiting_route``. The agent
+    also recommends an ``action`` (see :data:`AgentAction`), with a ``proposed_route`` unless it
+    is "hold". Sending the drone a route resolves the incident, whether the operator accepts
+    the proposal (``applied_action`` is then set) or draws another one; the operator may also
+    dismiss it as a false alarm. Positions are what the drone reported, never the truth.
     """
 
     incident_id: str
@@ -189,6 +208,7 @@ class Incident(BaseModel):
     hold_y: float
     route: list[tuple[float, float]] = Field(default_factory=list)  # itinerary at the time
     target_index: int | None = None  # waypoint it was heading to, if known
+    threat: Threat | None = None  # what the drone is caught in
     agent: str = ""  # "mistral:<model>", "stub", "off", or "stub (mistral failed: ...)"
     summary: str = ""  # one-line headline
     explanation: str = ""  # what the problem is and where on the itinerary
@@ -196,6 +216,13 @@ class Incident(BaseModel):
     avoid_x: float | None = None  # estimated zone to avoid, None if unknown
     avoid_y: float | None = None
     avoid_radius_m: float | None = None
+    action: AgentAction | None = None  # the agent's recommendation; None until it answered
+    # the trajectory proposed with "reroute" / "return_to_safe_zone", from the hold position
+    # (which is not repeated in it); None with "hold"
+    proposed_route: list[tuple[float, float]] | None = None
+    safe_zone_id: str | None = None  # where "return_to_safe_zone" leads
+    # set when the proposal was applied: by the operator, or at once with agent_autonomy="execute"
+    applied_action: AgentAction | None = None
     resolved_ts: float | None = None
     new_route: list[tuple[float, float]] | None = None
 
@@ -219,6 +246,7 @@ class WorldSnapshot(BaseModel):
     drones: list[DroneView] = Field(default_factory=list)
     jammers: list[JammerInfo] = Field(default_factory=list)
     spoofers: list[SpooferInfo] = Field(default_factory=list)
+    safe_zones: list[SafeZoneInfo] = Field(default_factory=list)
     alerts: list[Anomaly] = Field(default_factory=list)  # recent anomaly log, newest last
     # open incidents and the most recent closed ones, oldest first
     incidents: list[Incident] = Field(default_factory=list)

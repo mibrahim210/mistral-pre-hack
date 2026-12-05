@@ -1,4 +1,6 @@
-"""The incident agent: explains why the operator stopped a drone and asks for a new itinerary.
+"""The incident agent: explains why the operator stopped a drone and decides what it should do
+next: fly a new trajectory to its destination ("reroute"), fly back to the closest safe zone
+("return_to_safe_zone") or stay stopped ("hold"). The operator accepts or overrides the proposal.
 
 Two implementations behind :class:`IncidentAgent`:
 
@@ -8,7 +10,9 @@ Two implementations behind :class:`IncidentAgent`:
   and the telemetry summary. Used without an API key, in tests, and as the fallback when the
   Mistral call fails.
 
-Every position handed to the agent is what the drone reported, never the truth.
+Every position handed to the agent is what the drone reported, never the truth. A route the
+model proposes is never trusted as is: :func:`settle_answer` checks it against the map and the
+avoid zone and replaces it with the planner's when it does not hold up.
 """
 
 from __future__ import annotations
@@ -21,12 +25,16 @@ from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
-from sim_core import Anomaly, OperatorConfig, Telemetry
+from sim_core import AgentAction, Anomaly, OperatorConfig, SafeZoneInfo, Telemetry, Threat
+
+from .planner import Circle, Point, plan_detour, plan_return, route_is_clear
 
 MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
 DEFAULT_MODEL = "mistral-large-latest"
 MIN_AVOID_RADIUS_M = 250.0
 TREND_POINTS = 12  # samples of the telemetry trend given to the agent
+MAX_WAYPOINTS = 12  # a proposed route longer than this is not a route an operator can review
+ARRIVAL_TOLERANCE_M = 5.0  # a reroute must end this close to the mission's destination
 
 
 class IncidentContext(BaseModel):
@@ -40,6 +48,11 @@ class IncidentContext(BaseModel):
     hold_y: float
     anomalies: list[Anomaly] = Field(default_factory=list)
     telemetry: dict[str, Any] = Field(default_factory=dict)  # see summarize_telemetry
+    threat: Threat = "interference"  # what the drone is caught in; see threat_of
+    world_width_m: float | None = None  # map bounds a proposed route must stay within
+    world_height_m: float | None = None
+    # where the drone may be sent back to; includes its launch position
+    safe_zones: list[SafeZoneInfo] = Field(default_factory=list)
 
 
 class AgentAnswer(BaseModel):
@@ -49,6 +62,10 @@ class AgentAnswer(BaseModel):
     avoid_x: float | None = None
     avoid_y: float | None = None
     avoid_radius_m: float | None = None
+    action: AgentAction = "hold"  # see sim_core.AgentAction
+    # "reroute" / "return_to_safe_zone": the trajectory from the hold position (not repeated)
+    waypoints: list[tuple[float, float]] | None = None
+    safe_zone_id: str | None = None  # "return_to_safe_zone": the zone the route ends in
 
 
 class IncidentAgent(Protocol):
@@ -137,7 +154,76 @@ def summarize_telemetry(rows: list[Telemetry]) -> dict[str, Any]:
     return out
 
 
-# ---- stub ---------------------------------------------------------------------
+def threat_of(anomalies: list[Anomaly]) -> Threat:
+    """What the anomalies say the drone is caught in."""
+    kinds = {a.kind for a in anomalies}
+    if "spoofing_suspected" in kinds:
+        return "spoofing"
+    if kinds & {"signal_loss", "jamming_suspected"}:
+        return "jamming"
+    return "interference"
+
+
+# ---- shared: briefing, zone estimate, decision --------------------------------------
+_THREAT_WORDS: dict[str, str] = {
+    "jamming": "jamming",
+    "spoofing": "spoofing",
+    "interference": "GNSS interference of an unclear kind",
+}
+_ACTION_WORDS: dict[str, str] = {
+    "reroute": "a new trajectory to the destination",
+    "return_to_safe_zone": "a return to a safe zone",
+    "hold": "holding position",
+}
+
+
+def _pt(p: Point) -> str:
+    return f"({p[0]:.0f}, {p[1]:.0f})"
+
+
+def _path(points: list[Point]) -> str:
+    return " -> ".join(_pt(p) for p in points)
+
+
+def _remaining(ctx: IncidentContext) -> list[Point]:
+    """The mission waypoints still to fly, the destination last; empty when unknown."""
+    if ctx.target_index is None or not 0 <= ctx.target_index < len(ctx.route):
+        return []
+    return list(ctx.route[ctx.target_index :])
+
+
+def incident_message(ctx: IncidentContext) -> str:
+    """The user message for the model: a plain-language briefing, then the evidence as JSON."""
+    hold = (ctx.hold_x, ctx.hold_y)
+    parts = [
+        f"Drone {ctx.drone_id} is caught in {_THREAT_WORDS[ctx.threat]}.",
+        f"It is holding at reported position {_pt(hold)} at t={ctx.ts:.0f} s.",
+    ]
+    if ctx.route:
+        old = " -> ".join(f"wp{i} {_pt(p)}" for i, p in enumerate(ctx.route))
+        if _remaining(ctx):
+            heading = f"it was heading to waypoint {ctx.target_index}"
+        else:
+            heading = "it had no waypoint left to fly to"
+        parts.append(f"Its old trajectory was: {old}; {heading}.")
+    else:
+        parts.append("Its old trajectory is unknown.")
+    if ctx.safe_zones:
+        zones = ", ".join(f"{z.zone_id} {_pt((z.x, z.y))}" for z in ctx.safe_zones)
+        parts.append(f"Safe zones: {zones}.")
+    else:
+        parts.append("No safe zone is known.")
+    if ctx.world_width_m is not None and ctx.world_height_m is not None:
+        parts.append(f"Map: x 0..{ctx.world_width_m:.0f}, y 0..{ctx.world_height_m:.0f}.")
+    else:
+        parts.append("Map bounds are unknown.")
+    evidence = {
+        "anomalies": [a.model_dump(mode="json") for a in ctx.anomalies],
+        "telemetry": ctx.telemetry,
+    }
+    return " ".join(parts) + "\n\nEvidence: " + json.dumps(evidence)
+
+
 def _kind_words(anomalies: list[Anomaly]) -> tuple[str, str]:
     kinds = {a.kind for a in anomalies}
     if "spoofing_suspected" in kinds:
@@ -149,8 +235,80 @@ def _kind_words(anomalies: list[Anomaly]) -> tuple[str, str]:
     return "interference", "the signal left its forecast band"
 
 
+def _estimate_zone(ctx: IncidentContext) -> Circle:
+    """A rough avoid zone from where degradation began and where the drone was stopped."""
+    what, _ = _kind_words(ctx.anomalies)
+    hx, hy = ctx.hold_x, ctx.hold_y
+    start = ctx.telemetry.get("degradation_start") if ctx.telemetry else None
+    # Signal falls off with distance from the source, so the source is about as far ahead
+    # of the hold point as the degradation started behind it.
+    if start is not None:
+        sx, sy = float(start["x"]), float(start["y"])
+        d = math.hypot(hx - sx, hy - sy)
+    else:
+        sx, sy, d = hx, hy, 0.0
+    if d > 1.0:
+        ux, uy = (hx - sx) / d, (hy - sy) / d
+    elif ctx.target_index is not None and 0 <= ctx.target_index < len(ctx.route):
+        tx, ty = ctx.route[ctx.target_index]
+        n = math.hypot(tx - hx, ty - hy)
+        ux, uy = ((tx - hx) / n, (ty - hy) / n) if n > 1.0 else (0.0, 0.0)
+    else:
+        ux, uy = 0.0, 0.0
+    if what == "spoofing":
+        return hx, hy, max(2 * d, 2 * MIN_AVOID_RADIUS_M)
+    # With every satellite gone the drone is already deep inside, so the source is closer.
+    lost = any(a.kind == "signal_loss" for a in ctx.anomalies)
+    ahead = d / 2 if lost else d
+    return hx + ux * ahead, hy + uy * ahead, max(d, MIN_AVOID_RADIUS_M)
+
+
+def _decide(
+    ctx: IncidentContext, zone: Circle | None, order: tuple[AgentAction, ...]
+) -> tuple[AgentAction, list[Point] | None, str | None]:
+    """The first action in ``order`` the planner has a route for, else "hold"."""
+    hold = (ctx.hold_x, ctx.hold_y)
+    bounds = {"width": ctx.world_width_m, "height": ctx.world_height_m}
+    for action in order:
+        if action == "reroute":
+            route = plan_detour(hold, _remaining(ctx), zone, **bounds)
+            if route:
+                return "reroute", route, None
+        elif action == "return_to_safe_zone":
+            found = plan_return(hold, ctx.safe_zones, zone, **bounds)
+            if found is not None:
+                return "return_to_safe_zone", found[1], found[0].zone_id
+    return "hold", None, None
+
+
+def _proposal(
+    ctx: IncidentContext, action: AgentAction, route: list[Point] | None, zone_id: str | None
+) -> str:
+    """One sentence saying what is proposed, for ``AgentAnswer.request``."""
+    if action == "reroute" and route:
+        return (
+            f"I propose rerouting {ctx.drone_id} to its destination {_pt(route[-1])} around "
+            f"the zone, via {_path(route)}."
+        )
+    if action == "return_to_safe_zone" and route:
+        return (
+            f"I propose sending {ctx.drone_id} back to safe zone {zone_id} at "
+            f"{_pt(route[-1])}, via {_path(route)}."
+        )
+    return (
+        f"I propose keeping {ctx.drone_id} on hold: no route to its destination or to a safe "
+        f"zone stays clear of the zone."
+    )
+
+
+# ---- stub ---------------------------------------------------------------------
 class StubAgent:
-    """Deterministic, local answer. Rough by design: it is clearly labelled as a stub."""
+    """Deterministic, local answer. Rough by design: it is clearly labelled as a stub.
+
+    Spoofing: return to the closest safe zone (a drone that cannot trust its position should
+    not continue its mission). Jamming or unclear interference: a detour to the destination
+    when one clears the zone, else return to the closest safe zone. Nothing viable: hold.
+    """
 
     name = "stub"
     synchronous = True
@@ -168,69 +326,102 @@ class StubAgent:
             )
             where = f"{leg}, {where}"
         start = ctx.telemetry.get("degradation_start") if ctx.telemetry else None
-
-        # Signal falls off with distance from the source, so the source is about as far ahead
-        # of the hold point as the degradation started behind it.
-        if start is not None:
-            sx, sy = float(start["x"]), float(start["y"])
-            d = math.hypot(hx - sx, hy - sy)
-        else:
-            sx, sy, d = hx, hy, 0.0
-        if d > 1.0:
-            ux, uy = (hx - sx) / d, (hy - sy) / d
-        elif ctx.target_index is not None and 0 <= ctx.target_index < len(ctx.route):
-            tx, ty = ctx.route[ctx.target_index]
-            n = math.hypot(tx - hx, ty - hy)
-            ux, uy = ((tx - hx) / n, (ty - hy) / n) if n > 1.0 else (0.0, 0.0)
-        else:
-            ux, uy = 0.0, 0.0
-        # With every satellite gone the drone is already deep inside, so the source is closer.
-        lost = any(a.kind == "signal_loss" for a in ctx.anomalies)
-        ahead = d / 2 if lost else d
-        if what == "spoofing":
-            ax, ay, radius = hx, hy, max(2 * d, 2 * MIN_AVOID_RADIUS_M)
-        else:
-            ax, ay = hx + ux * ahead, hy + uy * ahead
-            radius = max(d, MIN_AVOID_RADIUS_M)
         began = (
-            f" Degradation began near reported ({sx:.0f}, {sy:.0f}) at t={start['ts']:.0f}s."
+            f" Degradation began near reported ({float(start['x']):.0f}, {float(start['y']):.0f})"
+            f" at t={start['ts']:.0f}s."
             if start is not None
             else ""
         )
+        ax, ay, radius = zone = _estimate_zone(ctx)
+        order: tuple[AgentAction, ...] = (
+            ("return_to_safe_zone",) if what == "spoofing" else ("reroute", "return_to_safe_zone")
+        )
+        action, route, zone_id = _decide(ctx, zone, order)
+        if action == "reroute":
+            reason = "The detour stays clear of the estimated zone."
+        elif action == "return_to_safe_zone" and what == "spoofing":
+            reason = "Under spoofing its reported positions cannot be trusted for the mission."
+        elif action == "return_to_safe_zone":
+            reason = "No detour to its destination clears the estimated zone."
+        elif what == "spoofing":
+            reason = "Under spoofing the mission should not continue on reported positions."
+        else:
+            reason = ""
         names = ", ".join(sorted({a.kind for a in ctx.anomalies})) or "anomaly"
+        request = f"{_proposal(ctx, action, route, zone_id)} {reason}".strip()
         return AgentAnswer(
-            summary=f"{ctx.drone_id} stopped: suspected {what} ({names})",
+            summary=(
+                f"{ctx.drone_id} stopped: suspected {what} ({names}); "
+                f"proposing {_ACTION_WORDS[action]}"
+            ),
             explanation=(
                 f"[stub] {ctx.drone_id} was stopped {where} because {why}.{began} "
                 f"The source is probably within about {radius:.0f} m of ({ax:.0f}, {ay:.0f})."
             ),
-            request=(
-                f"Please send {ctx.drone_id} a new itinerary that stays clear of the circle of "
-                f"{radius:.0f} m around ({ax:.0f}, {ay:.0f}), starting from its hold position."
-            ),
+            request=f"{request} Accept this or send another route.",
             avoid_x=round(ax, 1),
             avoid_y=round(ay, 1),
             avoid_radius_m=round(radius, 1),
+            action=action,
+            waypoints=route,
+            safe_zone_id=zone_id,
         )
 
 
 # ---- Mistral ------------------------------------------------------------------
-SYSTEM = """You are the incident analyst of a drone fleet operator. A drone flying a mission
-on a flat 2D map (x east, y north, metres) was stopped (HOLD) because its GNSS telemetry left the
-band a forecasting model predicted: jamming (signal strength and satellite count drop, fix lost)
-or spoofing (signal unusually strong and uniform across satellites, reported position walks away).
-All positions are what the drone REPORTED: without a fix they are dead reckoning, under spoofing
-they may be wrong. Signal degrades with distance to a jammer, so its source usually lies ahead of
-the hold point roughly as far as degradation started behind it.
+SYSTEM = """You are the incident officer of a drone fleet operator. A drone flying a mission on
+a flat 2D map (x east, y north, metres) was stopped (HOLD) because its GNSS telemetry left the
+band a forecasting model predicted. You explain what happened and decide what the drone does
+next. The operator accepts or overrides your proposal, so it has to be concrete enough to fly.
+
+Reading the evidence
+- Jamming: signal strength (avg_cn0) and satellite count drop, then the fix is lost. Signal
+  degrades with distance to a jammer, so its source usually lies ahead of the hold point, roughly
+  as far as degradation started behind it.
+- Spoofing: the signal is unusually strong and uniform across satellites (cn0_std collapses)
+  while the reported position walks away from the real one.
+- Every position is what the drone REPORTED. Without a fix it is dead reckoning; under spoofing
+  it may be wrong by hundreds of metres.
+
+Estimate the zone to avoid as a circle (centre and radius in metres) when the evidence supports
+one; otherwise give null for all three numbers. The hold position is normally inside or on the
+edge of that circle, because the drone was only stopped after degradation had begun.
+
+Choose ONE action
+- "reroute": a new trajectory to the mission's destination (the last waypoint of the old
+  trajectory). Prefer it under jamming when a detour exists: the mission goes on and navigation
+  recovers once the drone is out of the zone. Skip remaining waypoints that lie inside the zone;
+  if the destination itself is inside, there is no detour.
+- "return_to_safe_zone": a trajectory to the centre of one of the listed safe zones, normally
+  the one with the shortest clear path; name it in "safe_zone_id". Prefer it under spoofing: a
+  drone that cannot trust its own position should not carry on with a mission, so bring it back,
+  heading away from where the capture began rather than further in. It is also the choice under
+  jamming when no detour clears the zone. A safe zone inside the avoid zone is not safe.
+- "hold": stay stopped. Only when neither route is sensible: nothing can be reached without
+  crossing the zone, or the evidence is too weak to act on.
+
+Waypoints
+- A list of [x, y] flown in order from the hold position. Do not repeat the hold position. Use
+  as few points as the geometry needs, at most 8. For "hold" give null.
+- The drone starts inside the zone, so the first leg leaves the circle by a short way out: away
+  from the centre, never through it. From there on every leg stays outside the circle with about
+  50 m to spare, because the radius is only an estimate.
+- Check whole legs, not just their end points: a straight leg between two points outside the
+  circle can still cut through it. Go around with intermediate points when it would.
+- Every point lies inside the map bounds given in the briefing; the drone cannot leave the map.
+  When the border blocks one side of the circle, go around the other side.
+- The station checks your route geometrically and flies its own planner's route instead when
+  yours fails, so a careful route is the one that gets flown.
 
 Use only the evidence. Answer with ONE JSON object and nothing else:
 {"summary": "one line, <= 12 words",
  "explanation": "2-4 sentences: what the problem is and where on the itinerary (which leg or
 waypoint), citing key values",
- "request": "1-2 sentences asking the operator for a new itinerary, saying what to avoid",
- "avoid_x": number or null, "avoid_y": number or null, "avoid_radius_m": number or null}
-Give the avoid zone (centre and radius in metres) only if the evidence supports an estimate;
-otherwise null for all three."""
+ "request": "1-2 sentences: what you propose and why, for the operator to accept or override",
+ "avoid_x": number or null, "avoid_y": number or null, "avoid_radius_m": number or null,
+ "action": "reroute" | "return_to_safe_zone" | "hold",
+ "waypoints": [[x, y], ...] or null,
+ "safe_zone_id": "id of a listed safe zone" or null}"""
 
 
 def _text_of(content: Any) -> str:
@@ -244,6 +435,25 @@ def _text_of(content: Any) -> str:
             if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)
         )
     return ""
+
+
+def _waypoints_of(raw: Any) -> list[Point] | None:
+    """The model's waypoints as finite points, or None when they cannot be read as such. An
+    unreadable route is repaired by the planner rather than failing the whole answer."""
+    if not isinstance(raw, list):
+        return None
+    points: list[Point] = []
+    for item in raw:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            return None
+        try:
+            x, y = float(item[0]), float(item[1])
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        points.append((x, y))
+    return points
 
 
 class MistralAgent:
@@ -267,14 +477,13 @@ class MistralAgent:
         self._client = client
 
     def analyze(self, ctx: IncidentContext) -> AgentAnswer:
-        evidence = ctx.model_dump(mode="json")
         body = {
             "model": self.model,
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": "Evidence: " + json.dumps(evidence)},
+                {"role": "user", "content": incident_message(ctx)},
             ],
         }
         headers = {"Authorization": f"Bearer {self._key}", "Accept": "application/json"}
@@ -292,10 +501,14 @@ class MistralAgent:
             raise AgentError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         try:
             text = _text_of(resp.json()["choices"][0]["message"]["content"])
-            answer = AgentAnswer.model_validate(json.loads(text))
+            raw = json.loads(text)
+            if not isinstance(raw, dict):
+                raise TypeError("the answer is not a JSON object")
+            raw = {**raw, "waypoints": _waypoints_of(raw.get("waypoints"))}
+            answer = AgentAnswer.model_validate(raw)
         except (ValueError, KeyError, IndexError, TypeError, ValidationError) as exc:
             raise AgentError(f"malformed answer: {str(exc)[:200]}") from None
-        return _clean(answer)
+        return settle_answer(answer, ctx)
 
 
 def _clean(answer: AgentAnswer) -> AgentAnswer:
@@ -304,6 +517,94 @@ def _clean(answer: AgentAnswer) -> AgentAnswer:
     if any(v is None or not math.isfinite(v) for v in zone) or (answer.avoid_radius_m or 0) <= 0:
         return answer.model_copy(update={"avoid_x": None, "avoid_y": None, "avoid_radius_m": None})
     return answer
+
+
+def _route_problem(
+    ctx: IncidentContext,
+    action: AgentAction,
+    route: list[Point] | None,
+    zone_id: str | None,
+    zone: Circle,
+) -> str | None:
+    """Why a proposed route cannot be flown as is (a clause for the operator), or None."""
+    if not route or not all(math.isfinite(v) for p in route for v in p):
+        return "the route was missing or unreadable"
+    if len(route) > MAX_WAYPOINTS:
+        return f"the route had more than {MAX_WAYPOINTS} waypoints"
+    hold = (ctx.hold_x, ctx.hold_y)
+    if not route_is_clear(hold, route, None, width=ctx.world_width_m, height=ctx.world_height_m):
+        return "the route left the map"
+    if action == "reroute":
+        remaining = _remaining(ctx)
+        if not remaining:
+            return "no mission destination is known"
+        if math.dist(route[-1], remaining[-1]) > ARRIVAL_TOLERANCE_M:
+            return "the route did not end at the mission's destination"
+    else:
+        target = next((z for z in ctx.safe_zones if z.zone_id == zone_id), None)
+        if target is None:
+            return "the safe zone was not a known one"
+        if math.dist(route[-1], (target.x, target.y)) > target.radius_m:
+            return f"the route did not end in safe zone {zone_id}"
+    # No extra margin here: the model's own circle is the limit, the planner adds its own.
+    if not route_is_clear(hold, route, zone, margin_m=0.0):
+        return "the route crossed the avoid zone"
+    return None
+
+
+def settle_answer(answer: AgentAnswer, ctx: IncidentContext) -> AgentAnswer:
+    """Check a model's decision against ``ctx`` and repair its route with the planner.
+
+    A valid route is kept. An invalid one is replaced by the planner's route for the same
+    action; failing that by the other route action; failing that the answer becomes "hold".
+    ``request`` then says the route is the planner's. On return, "hold" has no waypoints and
+    a route action has a non-empty list.
+    """
+    answer = _clean(answer)
+    if answer.action == "hold":
+        return answer.model_copy(update={"waypoints": None, "safe_zone_id": None})
+    own_zone = answer.avoid_radius_m is not None
+    zone: Circle = (
+        (answer.avoid_x, answer.avoid_y, answer.avoid_radius_m)  # type: ignore[assignment]
+        if own_zone
+        else _estimate_zone(ctx)  # the model gave none: plan around the station's rough one
+    )
+    hold = (ctx.hold_x, ctx.hold_y)
+    route = answer.waypoints
+    if route and math.dist(route[0], hold) < 1.0:
+        route = route[1:]  # the hold position was repeated
+    zone_id = answer.safe_zone_id if answer.action == "return_to_safe_zone" else None
+    problem = _route_problem(ctx, answer.action, route, zone_id, zone)
+    if problem is None:
+        return answer.model_copy(update={"waypoints": route, "safe_zone_id": zone_id})
+
+    other: AgentAction = "reroute" if answer.action == "return_to_safe_zone" else (
+        "return_to_safe_zone"
+    )  # fmt: skip
+    action, route, zone_id = _decide(ctx, zone, (answer.action, other))
+    if action == answer.action:
+        request = (
+            f"{answer.request} (Route computed by the station's planner: in the model's "
+            f"proposal {problem}.)"
+        ).strip()
+    else:
+        request = (
+            f"The model proposed {_ACTION_WORDS[answer.action]}, but {problem} and the "
+            f"station's planner found no such route. {_proposal(ctx, action, route, zone_id)}"
+        )
+    update: dict[str, Any] = {
+        "action": action,
+        "waypoints": route,
+        "safe_zone_id": zone_id,
+        "request": request,
+    }
+    if not own_zone:  # show the operator the zone the planner worked around
+        update |= {
+            "avoid_x": round(zone[0], 1),
+            "avoid_y": round(zone[1], 1),
+            "avoid_radius_m": round(zone[2], 1),
+        }
+    return answer.model_copy(update=update)
 
 
 def make_agent(config: OperatorConfig) -> IncidentAgent | None:

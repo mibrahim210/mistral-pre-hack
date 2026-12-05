@@ -36,3 +36,19 @@ offset_x_m = 0
 offset_y_m = 400      # the false position ends up 400 m north of the truth
 drift_mps = 4         # walked away smoothly: no jump at capture
 cn0_boost_db = 4
+
+# Safe zones: where a held drone can be sent back to (launch positions count as well). Both are
+# well outside the spoofer's radius. "base-west" sits between the two launch points;
+# "rally-south" is the closest one to alpha when it is stopped inside the radius, on the side
+# its true track bends towards.
+[[safe_zones]]
+id = "base-west"
+x = 500
+y = 2800
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-south"
+x = 1500
+y = 1000
+radius_m = 150

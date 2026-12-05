@@ -59,6 +59,9 @@ class Simulation:
             config=op,
             detector=detector,
             routes={cfg.id: list(cfg.waypoints) for cfg in scenario.drones},
+            safe_zones=list(scenario.safe_zones),
+            world_width_m=scenario.world.width_m,
+            world_height_m=scenario.world.height_m,
         )
         self.jammer = JammerSim(
             list(scenario.jammers),
@@ -132,9 +135,19 @@ class Simulation:
         """Close an incident as a false alarm. KeyError if unknown, ValueError if not open."""
         self.operator.dismiss_incident(incident_id, self.clock.now, resume=resume)
 
+    def accept_proposal(self, incident_id: str) -> None:
+        """Send the drone the route the incident agent proposed, which resolves the incident.
+        KeyError if unknown; ValueError if the incident is not awaiting a route, has no proposed
+        route, or its drone is landing or landed."""
+        incident = self.operator.incidents[incident_id]
+        drone = self.drones.get(incident.drone_id)
+        if drone is not None and drone.mode in ("LANDING", "LANDED"):
+            raise ValueError(f"{incident.drone_id} is {drone.mode.lower()}: it cannot take a route")
+        self.operator.accept_proposal(incident_id, self.clock.now)
+
     def poll(self) -> bool:
         """Apply agent answers that landed since the last tick. True if anything changed."""
-        return self.operator.poll_agents()
+        return self.operator.poll_agents(self.clock.now)
 
     # ---- time ----------------------------------------------------------
     @property
@@ -189,6 +202,7 @@ class Simulation:
             drones=views,
             jammers=self.jammer.info(ts),
             spoofers=self.jammer.spoofer_info(ts),
+            safe_zones=[zone.model_copy() for zone in self.operator.safe_zones],
             alerts=list(self.operator.alerts),
             incidents=self.operator.incident_list(),
             store=self.operator.store.kind,

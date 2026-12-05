@@ -8,8 +8,12 @@ Per tick (see :meth:`OperatorStation.tick`):
 3. New anomalies are stored, logged and published on ``drone/<id>/alert``.
 4. With ``auto_hold``, a fresh anomaly on a drone flying its mission stops it (HOLD) and opens
    an :class:`~sim_core.Incident`. The incident agent (see :mod:`operator_station.agent`)
-   explains it, off the tick loop when it is slow; the operator then sends a new route
-   (:meth:`OperatorStation.set_route`, which resolves it) or dismisses it.
+   explains it, off the tick loop when it is slow, and recommends an action: a new route to
+   the destination, a route back to a safe zone, or staying on hold. The operator accepts the
+   proposed route (:meth:`OperatorStation.accept_proposal`), sends another one
+   (:meth:`OperatorStation.set_route`) or dismisses the incident; with
+   ``agent_autonomy = "execute"`` the station applies a proposed route itself as soon as the
+   answer lands.
 
 The station only ever sees telemetry (what the drone believes), never the true state. It knows
 each drone's itinerary because it assigned it.
@@ -18,8 +22,10 @@ each drone's itinerary because it assigned it.
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections import deque
+from collections.abc import Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from datetime import UTC, datetime
@@ -33,6 +39,8 @@ from sim_core import (
     Incident,
     OperatorConfig,
     RunInfo,
+    SafeZoneConfig,
+    SafeZoneInfo,
     Scenario,
     Telemetry,
     Topics,
@@ -46,6 +54,7 @@ from .agent import (
     StubAgent,
     make_agent,
     summarize_telemetry,
+    threat_of,
 )
 
 if TYPE_CHECKING:
@@ -58,6 +67,8 @@ ALERT_LOG_SIZE = 50
 HISTORY_MARGIN_S = 16.0
 INCIDENTS_SHOWN = 20  # open incidents plus the most recent closed ones
 OPEN_STATUSES = ("analyzing", "awaiting_route")
+ROUTE_ACTIONS = ("reroute", "return_to_safe_zone")  # agent actions that come with a route
+LAUNCH_ZONE_PREFIX = "launch-"  # a drone's launch position as a safe zone: "launch-<drone_id>"
 _FROM_CONFIG = object()
 
 
@@ -85,9 +96,16 @@ class OperatorStation:
         detector: Detector | None = None,
         routes: dict[str, list[tuple[float, float]]] | None = None,
         agent: IncidentAgent | None | object = _FROM_CONFIG,
+        *,
+        safe_zones: Iterable[SafeZoneConfig | SafeZoneInfo] | None = None,
+        world_width_m: float | None = None,
+        world_height_m: float | None = None,
     ) -> None:
         """``routes``: the itinerary assigned to each drone. ``agent``: who explains incidents;
-        by default what ``config.agent`` asks for, None for none."""
+        by default what ``config.agent`` asks for, None for none. ``safe_zones``: the configured
+        places a drone may be sent back to (each drone's launch position is added for the
+        agent). ``world_width_m`` / ``world_height_m``: the map bounds a proposed route must
+        stay within, None if unknown."""
         self._bus = bus
         self.store = store
         self.run = run
@@ -108,6 +126,15 @@ class OperatorStation:
         self.routes: dict[str, list[tuple[float, float]]] = {
             k: [(float(x), float(y)) for x, y in v] for k, v in (routes or {}).items()
         }
+        self.safe_zones: list[SafeZoneInfo] = [_zone_info(z) for z in safe_zones or ()]
+        self.world_width_m = world_width_m
+        self.world_height_m = world_height_m
+        # Where each drone was launched from: the first waypoint of the route it was given at
+        # launch. A later reroute does not move it.
+        self._launch: dict[str, tuple[float, float]] = {
+            k: v[0] for k, v in self.routes.items() if v
+        }
+        self._now: float | None = None  # time of the last tick
         self.agent: IncidentAgent | None = (
             make_agent(self.config) if agent is _FROM_CONFIG else agent  # type: ignore[assignment]
         )
@@ -137,15 +164,18 @@ class OperatorStation:
         return command
 
     def assign_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None:
-        """Record the itinerary a drone was given at launch (no command is sent)."""
+        """Record the itinerary a drone was given at launch (no command is sent). Its first
+        waypoint is remembered as the drone's launch position."""
         self.routes[drone_id] = [(float(x), float(y)) for x, y in waypoints]
+        if self.routes[drone_id]:
+            self._launch[drone_id] = self.routes[drone_id][0]
 
     def forget(self, drone_id: str, ts: float) -> None:
         """A drone left the fleet: drop what is held about it and close its open incident."""
         incident_id = self._open.pop(drone_id, None)
         if incident_id is not None:
             self._close(incident_id, "dismissed", ts)
-        for held in (self.latest, self.routes, self._active, self._forecasts):
+        for held in (self.latest, self.routes, self._launch, self._active, self._forecasts):
             held.pop(drone_id, None)
         self._cleared.discard(drone_id)
 
@@ -170,6 +200,31 @@ class OperatorStation:
             self._cleared.add(drone_id)
             log.warning("incident %s resolved: new route for %s", incident_id, drone_id)
         return command
+
+    def accept_proposal(self, incident_id: str, ts: float) -> Incident:
+        """Apply the agent's proposal: send the drone the proposed route (REROUTE), which
+        resolves the incident, and record the action in ``applied_action``.
+
+        KeyError for an unknown incident. ValueError if the incident is not awaiting a route,
+        if the agent proposed no route (it recommended a hold, or there is no agent), or if
+        the drone can no longer take a route (landing or landed); the incident is then left
+        as it was.
+        """
+        incident = self.incidents[incident_id]
+        if incident.status != "awaiting_route":
+            raise ValueError(
+                f"incident {incident_id} is {incident.status}: there is no proposal to accept"
+            )
+        action, route = incident.action, incident.proposed_route
+        if action not in ROUTE_ACTIONS or not route:
+            raise ValueError(
+                f"incident {incident_id} has no proposed route to accept"
+                + (f" (the agent recommends {action})" if action else "")
+            )
+        self.set_route(incident.drone_id, route, ts)
+        incident.applied_action = action
+        log.warning("incident %s: %s applied for %s", incident_id, action, incident.drone_id)
+        return incident
 
     def dismiss_incident(self, incident_id: str, ts: float, resume: bool = True) -> Incident:
         """A false alarm: close the incident and, with ``resume``, let the drone carry on with
@@ -208,7 +263,8 @@ class OperatorStation:
     # ---- the loop --------------------------------------------------------
     def tick(self, ts: float) -> None:
         """Call once per simulated tick, after the drones have reported."""
-        self.poll_agents()
+        self._now = ts
+        self.poll_agents(ts)
         detect_due = self.detector is not None and _due(
             self._last_detect, ts, self.config.detect_every_s
         )
@@ -309,6 +365,7 @@ class OperatorStation:
             hold_y=latest.y,
             route=list(self.routes.get(drone_id, [])),
             target_index=latest.target_index,
+            threat=threat_of(anomalies),
         )
         self.incidents[incident_id] = incident
         self._open[drone_id] = incident_id
@@ -327,6 +384,10 @@ class OperatorStation:
             hold_y=incident.hold_y,
             anomalies=incident.anomalies,
             telemetry=summarize_telemetry(self._histories.get(drone_id, [latest])),
+            threat=incident.threat or "interference",
+            world_width_m=self.world_width_m,
+            world_height_m=self.world_height_m,
+            safe_zones=self._safe_zones_for(drone_id),
         )
         if agent.synchronous:
             try:
@@ -335,6 +396,7 @@ class OperatorStation:
                 self._apply(incident, StubAgent().analyze(ctx), _failed(agent.name, exc))
             else:
                 self._apply(incident, answer, agent.name)
+            self._execute(incident, ts)
             return
         if self._executor is None:
             self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="agent")
@@ -342,8 +404,22 @@ class OperatorStation:
         future.ctx = ctx  # type: ignore[attr-defined]  # kept for the stub fallback
         self._jobs[incident_id] = future
 
-    def poll_agents(self) -> bool:
-        """Apply the agent answers that have landed. True if any incident changed."""
+    def _safe_zones_for(self, drone_id: str) -> list[SafeZoneInfo]:
+        """The configured safe zones plus the drone's launch position, if known."""
+        zones = [z.model_copy() for z in self.safe_zones]
+        launch = self._launch.get(drone_id)
+        if launch is not None:
+            zones.append(
+                SafeZoneInfo(zone_id=f"{LAUNCH_ZONE_PREFIX}{drone_id}", x=launch[0], y=launch[1])
+            )
+        return zones
+
+    def poll_agents(self, ts: float | None = None) -> bool:
+        """Apply the agent answers that have landed. True if any incident changed.
+
+        ``ts`` is the current simulated time, used when ``agent_autonomy = "execute"`` sends
+        a proposed route; without it the time of the last tick is used.
+        """
         changed = False
         for incident_id, future in list(self._jobs.items()):
             if not future.done():
@@ -360,14 +436,31 @@ class OperatorStation:
                 self._apply(incident, fallback, _failed(name, exc))
             else:
                 self._apply(incident, answer, name)
+            self._execute(incident, ts)
             changed = True
         return changed
 
-    def wait_agents(self, timeout: float | None = None) -> bool:
-        """Block until the pending agent calls finish (or ``timeout``), then apply them."""
+    def wait_agents(self, timeout: float | None = None, ts: float | None = None) -> bool:
+        """Block until the pending agent calls finish (or ``timeout``), then apply them.
+        ``ts``: see :meth:`poll_agents`."""
         if self._jobs:
             wait_futures(list(self._jobs.values()), timeout=timeout)
-        return self.poll_agents()
+        return self.poll_agents(ts)
+
+    def _execute(self, incident: Incident, ts: float | None) -> None:
+        """With ``agent_autonomy = "execute"``, apply the route the agent just proposed, as an
+        accept by the operator would. Nothing to do for a hold, or for an incident the operator
+        closed while the agent was working."""
+        if self.config.agent_autonomy != "execute":
+            return
+        if incident.status != "awaiting_route" or not incident.proposed_route:
+            return
+        if ts is None:
+            ts = self._now if self._now is not None else incident.opened_ts
+        try:
+            self.accept_proposal(incident.incident_id, ts)
+        except ValueError as exc:  # e.g. the drone is landing: left to the operator
+            log.warning("incident %s: proposal not applied: %s", incident.incident_id, exc)
 
     def _apply(self, incident: Incident, answer: AgentAnswer, agent_name: str) -> None:
         incident.agent = agent_name
@@ -377,9 +470,24 @@ class OperatorStation:
         incident.avoid_x = answer.avoid_x
         incident.avoid_y = answer.avoid_y
         incident.avoid_radius_m = answer.avoid_radius_m
+        route = _route_of(answer)
+        if route is None:
+            if answer.action in ROUTE_ACTIONS:
+                log.warning("incident %s: %s proposed without a usable route; holding",
+                            incident.incident_id, answer.action)  # fmt: skip
+            incident.action = "hold"
+            incident.proposed_route = None
+            incident.safe_zone_id = None
+        else:
+            incident.action = answer.action
+            incident.proposed_route = route
+            incident.safe_zone_id = (
+                answer.safe_zone_id if answer.action == "return_to_safe_zone" else None
+            )
         if incident.status == "analyzing":
             incident.status = "awaiting_route"
-        log.warning("incident %s [%s]: %s", incident.incident_id, agent_name, answer.summary)
+        log.warning("incident %s [%s] %s: %s", incident.incident_id, agent_name, incident.action,
+                    answer.summary)  # fmt: skip
 
     def _close(
         self,
@@ -408,6 +516,23 @@ class OperatorStation:
         if not self._store_failed:
             log.error("store (%s): could not %s: %s", self.store.kind, what, exc)
         self._store_failed = True
+
+
+def _zone_info(zone: SafeZoneConfig | SafeZoneInfo) -> SafeZoneInfo:
+    if isinstance(zone, SafeZoneInfo):
+        return zone.model_copy()
+    return SafeZoneInfo(zone_id=zone.id, x=zone.x, y=zone.y, radius_m=zone.radius_m)
+
+
+def _route_of(answer: AgentAnswer) -> list[tuple[float, float]] | None:
+    """The route an answer proposes, or None when it has none worth sending: the action is a
+    hold, or a route action came without waypoints or with coordinates that are not numbers."""
+    if answer.action not in ROUTE_ACTIONS or not answer.waypoints:
+        return None
+    route = [(float(x), float(y)) for x, y in answer.waypoints]
+    if not all(math.isfinite(v) for point in route for v in point):
+        return None
+    return route
 
 
 def _failed(agent_name: str, exc: Exception) -> str:

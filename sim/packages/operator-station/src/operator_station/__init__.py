@@ -8,8 +8,11 @@ from .agent import (
     IncidentContext,
     MistralAgent,
     StubAgent,
+    incident_message,
     make_agent,
+    settle_answer,
     summarize_telemetry,
+    threat_of,
 )
 from .station import OperatorStation, make_run_info
 
@@ -21,7 +24,10 @@ __all__ = [
     "MistralAgent",
     "OperatorStation",
     "StubAgent",
+    "incident_message",
     "make_agent",
     "make_run_info",
+    "settle_answer",
     "summarize_telemetry",
+    "threat_of",
 ]

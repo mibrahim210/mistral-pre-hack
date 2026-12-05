@@ -40,3 +40,31 @@ x = 4200
 y = 800
 deny_radius_m = 450
 path_loss_exponent = 4
+
+# Safe zones: where a held drone can be sent back to (each start position counts as one too).
+# All are outside both jammers' degraded reach (about 1400 m and 1050 m). "base-west" is next
+# to the start positions; the rally points sit off the west-to-east routes, south and north of
+# jam-centre and beyond both jammers, so a drone stopped mid-map has one closer than its start.
+[[safe_zones]]
+id = "base-west"
+x = 500
+y = 1300
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-south"
+x = 1800
+y = 900
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-north"
+x = 2800
+y = 3750
+radius_m = 150
+
+[[safe_zones]]
+id = "rally-east"
+x = 5600
+y = 2400
+radius_m = 150

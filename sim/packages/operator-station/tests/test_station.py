@@ -11,6 +11,7 @@ from sim_core import (
     InProcessBus,
     OperatorConfig,
     RunInfo,
+    SafeZoneConfig,
     Scenario,
     Telemetry,
     Topics,
@@ -189,16 +190,19 @@ class GatedAgent:
     name = "fake:gated"
     synchronous = False
 
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, answer=None):
         self.gate = threading.Event()
         self.contexts = []
         self.fail = fail
+        self.answer = answer
 
     def analyze(self, ctx):
         self.contexts.append(ctx)
         assert self.gate.wait(5)
         if self.fail:
             raise RuntimeError("boom")
+        if self.answer is not None:
+            return self.answer
         return AgentAnswer(
             summary="jammer ahead",
             explanation="near waypoint 1",
@@ -209,12 +213,13 @@ class GatedAgent:
         )
 
 
-def hold_station(agent_obj=None, routes=None, **cfg):
+def hold_station(agent_obj=None, routes=None, station_kw=None, **cfg):
     bus, store = InProcessBus(), ListStore()
     config = OperatorConfig(store="memory", detect_every_s=5, flush_every_s=5, **cfg)
     op = OperatorStation(
         bus, store, RUN, config=config, detector=ScriptedDetector(),
         routes={"a": ROUTE} if routes is None else routes, agent=agent_obj,
+        **(station_kw or {}),
     )  # fmt: skip
     commands = []
     bus.subscribe(Topics.command("*"), lambda _t, m: commands.append(m))
@@ -412,3 +417,273 @@ def test_rerouted_drone_is_not_stopped_again_until_it_is_clean():
         feed_mode(bus, op, float(ts), cn0=20.0)
     assert [c.action for c in commands] == ["HOLD", "REROUTE", "HOLD"]
     assert [i.status for i in op.incident_list()] == ["resolved", "awaiting_route"]
+
+
+# ---- the agent's proposal: context, accept, execute ---------------------------
+DETOUR = [(30.0, 60.0), (100.0, 60.0), (100.0, 100.0)]
+REROUTE = AgentAnswer(summary="go around", action="reroute", waypoints=DETOUR)
+GO_HOME = AgentAnswer(
+    summary="go back", action="return_to_safe_zone", waypoints=[(0.0, 0.0)], safe_zone_id="launch-a"
+)
+STAY = AgentAnswer(summary="stay put", action="hold")
+
+
+class FixedAgent:
+    """Answers at once, in the tick loop, with the answer it was given."""
+
+    name = "fake:fixed"
+    synchronous = True
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.contexts = []
+
+    def analyze(self, ctx):
+        self.contexts.append(ctx)
+        return self.answer
+
+
+def test_agent_context_has_threat_bounds_and_safe_zones():
+    agent = FixedAgent(STAY)
+    zones = [SafeZoneConfig(id="base", x=500.0, y=400.0, radius_m=120.0)]
+    bus, op, _ = hold_station(
+        agent, station_kw={"safe_zones": zones, "world_width_m": 6000.0, "world_height_m": 4000.0}
+    )
+    jam(bus, op)
+    [inc] = op.incident_list()
+    assert inc.threat == "jamming"
+    ctx = agent.contexts[0]
+    assert ctx.threat == "jamming"
+    assert (ctx.world_width_m, ctx.world_height_m) == (6000.0, 4000.0)
+    assert [(z.zone_id, z.x, z.y, z.radius_m) for z in ctx.safe_zones] == [
+        ("base", 500.0, 400.0, 120.0),
+        ("launch-a", 0.0, 0.0, 150.0),
+    ]
+    # the station itself lists the configured zones only
+    assert [z.zone_id for z in op.safe_zones] == ["base"]
+    # a reroute changes the route, not where the drone was launched from
+    op.set_route("a", [(30.0, 50.0), (100.0, 50.0)], ts=21.0)
+    jam(bus, op, start=21, end=60, drop_at=40)
+    ctx = agent.contexts[1]
+    assert ctx.route == [(30.0, 50.0), (100.0, 50.0)]
+    assert [(z.zone_id, z.x, z.y) for z in ctx.safe_zones][-1] == ("launch-a", 0.0, 0.0)
+
+
+def test_context_defaults_and_launch_zone_bookkeeping():
+    agent = FixedAgent(STAY)
+    bus, op, _ = hold_station(agent, routes={})
+    jam(bus, op)
+    ctx = agent.contexts[0]
+    assert ctx.safe_zones == [] and ctx.world_width_m is None and ctx.world_height_m is None
+    # a drone added later is remembered by assign_route, and dropped by forget
+    op.assign_route("b", [(7.0, 8.0), (9.0, 9.0)])
+    assert [(z.zone_id, z.x, z.y) for z in op._safe_zones_for("b")] == [("launch-b", 7.0, 8.0)]
+    op.forget("b", ts=30.0)
+    assert op._safe_zones_for("b") == []
+
+
+def test_spoofing_anomaly_sets_the_threat():
+    agent = FixedAgent(STAY)
+    bus, op, _ = hold_station(agent)
+
+    class Spoofed(ScriptedDetector):
+        def check(self, histories, now_ts):
+            out = super().check(histories, now_ts)
+            for result in out.values():
+                for a in result.anomalies:
+                    a.kind = "spoofing_suspected"
+            return out
+
+    op.detector = Spoofed()
+    jam(bus, op)
+    assert op.incident_list()[0].threat == "spoofing" and agent.contexts[0].threat == "spoofing"
+
+
+def test_proposal_is_recorded_and_waits_for_the_operator():
+    bus, op, commands = hold_station(FixedAgent(GO_HOME))
+    jam(bus, op)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.agent == "fake:fixed"
+    assert inc.action == "return_to_safe_zone" and inc.proposed_route == [(0.0, 0.0)]
+    assert inc.safe_zone_id == "launch-a"
+    assert inc.applied_action is None and inc.new_route is None
+    assert [c.action for c in commands] == ["HOLD"]  # "propose": nothing sent yet
+
+
+def test_route_action_without_waypoints_is_recorded_as_hold():
+    for waypoints in (None, [], [(float("nan"), 0.0)]):
+        answer = AgentAnswer(action="reroute", waypoints=waypoints, safe_zone_id="base")
+        bus, op, _ = hold_station(FixedAgent(answer))
+        jam(bus, op)
+        [inc] = op.incident_list()
+        assert inc.status == "awaiting_route"
+        assert inc.action == "hold" and inc.proposed_route is None and inc.safe_zone_id is None
+    # and a hold never carries a route, whatever the answer holds
+    bus, op, _ = hold_station(FixedAgent(AgentAnswer(action="hold", waypoints=DETOUR)))
+    jam(bus, op)
+    assert op.incident_list()[0].proposed_route is None
+
+
+def test_accept_sends_the_proposed_route_and_resolves():
+    bus, op, commands = hold_station(FixedAgent(REROUTE))
+    op.detector = TwoStageDetector()
+    jam(bus, op)
+    [inc] = op.incident_list()
+    returned = op.accept_proposal(inc.incident_id, ts=22.0)
+    cmd = commands[-1]
+    assert cmd.action == "REROUTE" and cmd.waypoints == DETOUR and cmd.ts == 22.0
+    assert op.routes["a"] == DETOUR
+    [inc] = op.incident_list()
+    assert returned.incident_id == inc.incident_id and returned.status == "resolved"
+    assert inc.status == "resolved" and inc.resolved_ts == 22.0
+    assert inc.new_route == DETOUR and inc.applied_action == "reroute"
+    assert inc.action == "reroute" and inc.proposed_route == DETOUR  # the proposal is kept
+    # like a manual reroute, it is not stopped again on its way out of the disturbance
+    for ts in range(22, 40):
+        feed_mode(bus, op, float(ts), cn0=10.0)
+    assert [c.action for c in commands] == ["HOLD", "REROUTE"]
+    assert op.alerts_total == 2
+
+
+def test_accept_errors():
+    bus, op, commands = hold_station(FixedAgent(STAY))
+    with pytest.raises(KeyError):
+        op.accept_proposal("nope", ts=0.0)
+    jam(bus, op)
+    [inc] = op.incident_list()
+    with pytest.raises(ValueError, match="no proposed route"):  # the agent said hold
+        op.accept_proposal(inc.incident_id, ts=22.0)
+    assert op.incident_list()[0].status == "awaiting_route"
+    assert [c.action for c in commands] == ["HOLD"]
+
+    # still analyzing: nothing to accept yet
+    agent = GatedAgent(answer=REROUTE)
+    bus, op, commands = hold_station(agent)
+    jam(bus, op)
+    [inc] = op.incident_list()
+    with pytest.raises(ValueError, match="analyzing"):
+        op.accept_proposal(inc.incident_id, ts=22.0)
+    agent.gate.set()
+    op.wait_agents(timeout=5)
+    # the drone is landing: refused, and the incident stays open
+    feed_mode(bus, op, 21.0, cn0=20.0, mode="LANDING")
+    with pytest.raises(ValueError, match="landing"):
+        op.accept_proposal(inc.incident_id, ts=22.0)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.applied_action is None
+    feed_mode(bus, op, 22.0, cn0=20.0, mode="HOLD")
+    op.accept_proposal(inc.incident_id, ts=23.0)
+    with pytest.raises(ValueError, match="resolved"):  # only once
+        op.accept_proposal(inc.incident_id, ts=24.0)
+    assert [c.action for c in commands] == ["HOLD", "REROUTE"]
+
+    # no agent, no proposal
+    bus, op, _ = hold_station(None)
+    jam(bus, op)
+    with pytest.raises(ValueError, match="no proposed route"):
+        op.accept_proposal(op.incident_list()[0].incident_id, ts=22.0)
+
+
+def test_manual_route_resolves_without_applied_action():
+    bus, op, commands = hold_station(FixedAgent(REROUTE))
+    jam(bus, op)
+    manual = [(30.0, -50.0), (100.0, 100.0)]
+    op.set_route("a", manual, ts=21.0)
+    [inc] = op.incident_list()
+    assert inc.status == "resolved" and inc.new_route == manual
+    assert inc.applied_action is None and inc.proposed_route == DETOUR
+    assert commands[-1].waypoints == manual
+
+
+def test_execute_applies_a_synchronous_answer_at_once():
+    bus, op, commands = hold_station(FixedAgent(GO_HOME), agent_autonomy="execute")
+    jam(bus, op)
+    assert [(c.action, c.ts) for c in commands] == [("HOLD", 15.0), ("REROUTE", 15.0)]
+    assert commands[-1].waypoints == [(0.0, 0.0)]
+    [inc] = op.incident_list()
+    assert inc.status == "resolved" and inc.resolved_ts == 15.0
+    assert inc.applied_action == "return_to_safe_zone" and inc.safe_zone_id == "launch-a"
+    assert inc.new_route == [(0.0, 0.0)]
+    assert [c.action for c in commands] == ["HOLD", "REROUTE"]  # and not stopped again
+
+
+def test_execute_applies_an_asynchronous_answer_when_it_lands():
+    # picked up by the next tick, at that tick's time
+    agent = GatedAgent(answer=REROUTE)
+    bus, op, commands = hold_station(agent, agent_autonomy="execute")
+    jam(bus, op)
+    assert [c.action for c in commands] == ["HOLD"]
+    assert op.incident_list()[0].status == "analyzing"
+    agent.gate.set()
+    wait_futures_done(op)
+    feed_mode(bus, op, 21.0, cn0=20.0, mode="HOLD")
+    assert [(c.action, c.ts) for c in commands] == [("HOLD", 15.0), ("REROUTE", 21.0)]
+    [inc] = op.incident_list()
+    assert inc.status == "resolved" and inc.applied_action == "reroute"
+    assert inc.resolved_ts == 21.0 and inc.new_route == DETOUR
+
+    # polled while paused, without a time: the last tick's time is used
+    agent = GatedAgent(answer=REROUTE)
+    bus, op, commands = hold_station(agent, agent_autonomy="execute")
+    jam(bus, op)
+    agent.gate.set()
+    wait_futures_done(op)
+    assert op.poll_agents() is True
+    assert [(c.action, c.ts) for c in commands] == [("HOLD", 15.0), ("REROUTE", 20.0)]
+    assert op.poll_agents() is False
+
+    # or with the time the caller gives
+    agent = GatedAgent(answer=REROUTE)
+    agent.gate.set()
+    bus, op, commands = hold_station(agent, agent_autonomy="execute")
+    jam(bus, op, end=16)  # the incident opens on the last tick, so no later tick polls
+    assert op.wait_agents(timeout=5, ts=33.0)
+    assert [(c.action, c.ts) for c in commands] == [("HOLD", 15.0), ("REROUTE", 33.0)]
+    assert op.incident_list()[0].resolved_ts == 33.0
+
+
+def wait_futures_done(op):
+    """Let the worker threads finish without the station applying anything yet."""
+    from concurrent.futures import wait
+
+    wait(list(op._jobs.values()), timeout=5)
+
+
+def test_hold_stays_open_in_both_modes():
+    for autonomy in ("propose", "execute"):
+        bus, op, commands = hold_station(FixedAgent(STAY), agent_autonomy=autonomy)
+        jam(bus, op)
+        [inc] = op.incident_list()
+        assert inc.status == "awaiting_route" and inc.action == "hold"
+        assert inc.proposed_route is None and inc.applied_action is None
+        assert [c.action for c in commands] == ["HOLD"]
+        # the operator can still route it by hand
+        op.set_route("a", [(30.0, 50.0)], ts=21.0)
+        assert op.incident_list()[0].status == "resolved"
+        assert op.incident_list()[0].applied_action is None
+
+
+def test_execute_leaves_the_incident_open_when_the_drone_cannot_take_a_route():
+    agent = GatedAgent(answer=REROUTE)
+    bus, op, commands = hold_station(agent, agent_autonomy="execute")
+    jam(bus, op)
+    feed_mode(bus, op, 21.0, cn0=20.0, mode="LANDING")  # the operator landed it meanwhile
+    agent.gate.set()
+    assert op.wait_agents(timeout=5)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.action == "reroute"
+    assert inc.proposed_route == DETOUR and inc.applied_action is None
+    assert [c.action for c in commands] == ["HOLD"]
+
+
+def test_execute_does_not_touch_an_incident_the_operator_already_closed():
+    agent = GatedAgent(answer=REROUTE)
+    bus, op, commands = hold_station(agent, agent_autonomy="execute")
+    jam(bus, op)
+    manual = [(30.0, -50.0)]
+    op.set_route("a", manual, ts=21.0)
+    agent.gate.set()
+    op.wait_agents(timeout=5)
+    [inc] = op.incident_list()
+    assert inc.status == "resolved" and inc.new_route == manual and inc.applied_action is None
+    assert [c.action for c in commands] == ["HOLD", "REROUTE"] and op.routes["a"] == manual

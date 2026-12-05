@@ -82,6 +82,16 @@ class SpooferConfig(BaseModel):
     end_s: float | None = None
 
 
+class SafeZoneConfig(BaseModel):
+    """A place a drone in trouble can be sent back to (base, rally point). Every drone's launch
+    position is also treated as a safe zone, so a scenario without any still has one."""
+
+    id: str
+    x: float
+    y: float
+    radius_m: float = 150.0
+
+
 class OperatorConfig(BaseModel):
     # "auto": ClickHouse when CLICKHOUSE_HOST is configured, otherwise in memory
     store: Literal["auto", "memory", "clickhouse"] = "auto"
@@ -96,6 +106,9 @@ class OperatorConfig(BaseModel):
     agent: Literal["auto", "mistral", "stub", "off"] = "auto"
     agent_model: str | None = None  # None: $MISTRAL_MODEL, else "mistral-large-latest"
     agent_timeout_s: float = 60.0  # per Mistral call; on timeout the stub answers instead
+    # "propose": the agent's action waits for the operator to accept it; "execute": a proposed
+    # route (new trajectory or return to a safe zone) is sent to the drone as soon as it lands
+    agent_autonomy: Literal["propose", "execute"] = "propose"
 
 
 class Scenario(BaseModel):
@@ -108,6 +121,7 @@ class Scenario(BaseModel):
     drones: list[DroneConfig] = Field(default_factory=list)
     jammers: list[JammerConfig] = Field(default_factory=list)
     spoofers: list[SpooferConfig] = Field(default_factory=list)
+    safe_zones: list[SafeZoneConfig] = Field(default_factory=list)
     operator: OperatorConfig = Field(default_factory=OperatorConfig)
     # UTC time of ts=0 in the store; default: the moment the run starts
     start_time: datetime | None = None

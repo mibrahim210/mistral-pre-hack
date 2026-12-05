@@ -7,6 +7,7 @@
   --degrade: #d97706; --degrade-fill: rgba(217,119,6,.08);
   --inactive: #8a919e; --route: rgba(37,99,235,.35);
   --spoof: #7c3aed; --spoof-fill: rgba(124,58,237,.16);
+  --safe: #0f766e; --safe-fill: rgba(15,118,110,.07); --proposal: #c026d3;
   --band: rgba(37,99,235,.16); --forecast: #2563eb;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
@@ -20,6 +21,7 @@
     --degrade: #fbbf24; --degrade-fill: rgba(251,191,36,.08);
     --inactive: #6b7482; --route: rgba(96,165,250,.35);
     --spoof: #a78bfa; --spoof-fill: rgba(167,139,250,.20);
+    --safe: #2dd4bf; --safe-fill: rgba(45,212,191,.08); --proposal: #e879f9;
     --band: rgba(96,165,250,.22); --forecast: #60a5fa;
   }
 }
@@ -122,6 +124,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .small { font-size: 12px; margin: 2px 0; }
 .sw-avoid { background: var(--deny-fill); border: 2px dashed var(--crit); }
 .sw-hold { border: 2.5px dashed var(--crit); background: transparent; }
+.sw-safe { background: var(--safe-fill); border: 1.5px solid var(--safe); }
+.sw-proposal { width: 18px; height: 0; border-radius: 0; border-top: 2px dashed var(--proposal); }
+.pill-proposal { color: var(--proposal); }
 .incidents { flex: none; max-height: 42%; }
 .incidents h2 .count { margin-left: 6px; text-transform: none; letter-spacing: 0; }
 .inc-scroll { overflow: auto; min-height: 0; }
@@ -132,6 +137,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .inc-card p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .inc-summary { font-weight: 600; }
 .inc-request { border-left: 3px solid var(--accent); padding-left: 8px; }
+.inc-proposal { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline;
+  border-left: 3px solid var(--proposal); padding-left: 8px; }
 .inc-analysing { color: var(--warn); font-style: italic; }
 .inc-anoms { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
 .inc-anoms li { margin: 2px 0; overflow-wrap: anywhere; }

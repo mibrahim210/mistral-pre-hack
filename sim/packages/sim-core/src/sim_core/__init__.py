@@ -5,6 +5,7 @@ from typing import Protocol
 from . import physics
 from .bus import Bus, Handler, InProcessBus, Topics
 from .messages import (
+    AgentAction,
     Anomaly,
     AnomalyKind,
     BandInterference,
@@ -17,10 +18,12 @@ from .messages import (
     Interference,
     JammerInfo,
     RunInfo,
+    SafeZoneInfo,
     SatObs,
     SpoofEffect,
     SpooferInfo,
     Telemetry,
+    Threat,
     WorldSnapshot,
 )
 from .scenario import (
@@ -28,6 +31,7 @@ from .scenario import (
     GnssConfig,
     JammerConfig,
     OperatorConfig,
+    SafeZoneConfig,
     Scenario,
     SpooferConfig,
     WorldConfig,
@@ -60,6 +64,7 @@ class SignalSource(Protocol):
 
 
 __all__ = [
+    "AgentAction",
     "Anomaly",
     "AnomalyKind",
     "BandInterference",
@@ -79,6 +84,8 @@ __all__ = [
     "JammerInfo",
     "OperatorConfig",
     "RunInfo",
+    "SafeZoneConfig",
+    "SafeZoneInfo",
     "SatObs",
     "Scenario",
     "SignalSource",
@@ -87,6 +94,7 @@ __all__ = [
     "SpooferConfig",
     "SpooferInfo",
     "Telemetry",
+    "Threat",
     "Topics",
     "WorldConfig",
     "WorldSnapshot",

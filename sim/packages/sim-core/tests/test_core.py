@@ -83,3 +83,79 @@ def test_jammer_needs_exactly_one_of_power_or_radius():
 def test_scenarios_load(name):
     scenario = load_scenario(SCENARIOS / f"{name}.toml")
     assert scenario.drones and scenario.jammers
+
+
+def test_safe_zones_and_agent_autonomy_parse(tmp_path):
+    path = tmp_path / "zones.toml"
+    path.write_text(
+        """
+name = "zones"
+
+[[drones]]
+id = "alpha"
+waypoints = [[300, 2000], [5700, 2000]]
+
+[[safe_zones]]
+id = "base-west"
+x = 400
+y = 1300
+radius_m = 200
+
+[[safe_zones]]
+id = "rally-south"
+x = 1800
+y = 1100
+
+[operator]
+agent_autonomy = "execute"
+"""
+    )
+    scenario = load_scenario(path)
+    assert [z.id for z in scenario.safe_zones] == ["base-west", "rally-south"]
+    base, rally = scenario.safe_zones
+    assert (base.x, base.y, base.radius_m) == (400, 1300, 200)
+    assert rally.radius_m == 150  # default
+    assert scenario.operator.agent_autonomy == "execute"
+
+
+def test_safe_zones_and_agent_autonomy_defaults(tmp_path):
+    path = tmp_path / "plain.toml"
+    path.write_text('name = "plain"\n\n[[drones]]\nid = "alpha"\nwaypoints = [[0, 0]]\n')
+    scenario = load_scenario(path)
+    assert scenario.safe_zones == []
+    assert scenario.operator.agent_autonomy == "propose"
+
+
+def test_agent_autonomy_rejects_unknown_value(tmp_path):
+    path = tmp_path / "bad.toml"
+    path.write_text('[operator]\nagent_autonomy = "yolo"\n')
+    with pytest.raises(ValueError):
+        load_scenario(path)
+
+
+@pytest.mark.parametrize("path", sorted(SCENARIOS.glob("*.toml")), ids=lambda p: p.stem)
+def test_scenario_safe_zones_are_inside_the_world_and_clear_of_threats(path):
+    scenario = load_scenario(path)
+    world = scenario.world
+    ids = [z.id for z in scenario.safe_zones]
+    assert len(ids) == len(set(ids))
+    for zone in scenario.safe_zones:
+        # the whole disc is on the map
+        assert zone.radius_m > 0
+        assert zone.radius_m <= zone.x <= world.width_m - zone.radius_m, zone.id
+        assert zone.radius_m <= zone.y <= world.height_m - zone.radius_m, zone.id
+        # and no part of it is where satellites are lost or receivers captured
+        for jammer in scenario.jammers:
+            deny = jammer.deny_radius_m
+            if deny is None:
+                deny = physics.radius_for_cn0(
+                    jammer.power_w,
+                    scenario.gnss.tracking_threshold_dbhz,
+                    scenario.gnss.cn0_mean_dbhz,
+                    jammer.path_loss_exponent,
+                )
+            gap = physics.distance(zone.x, zone.y, jammer.x, jammer.y) - zone.radius_m
+            assert gap > deny, f"{zone.id} reaches into {jammer.id}"
+        for spoofer in scenario.spoofers:
+            gap = physics.distance(zone.x, zone.y, spoofer.x, spoofer.y) - zone.radius_m
+            assert gap > spoofer.radius_m, f"{zone.id} reaches into {spoofer.id}"

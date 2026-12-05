@@ -36,6 +36,7 @@ class SimLike(Protocol):
     def remove_drone(self, drone_id: str) -> None: ...
     def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None: ...
     def dismiss_incident(self, incident_id: str, resume: bool = True) -> None: ...
+    def accept_proposal(self, incident_id: str) -> None: ...
 
     # Optional: ``poll() -> bool`` applies work that finished in the background (agent answers);
     # called while paused, and a True result is broadcast.
@@ -267,6 +268,31 @@ def create_app(
             (i.status for i in rt.latest.incidents if i.incident_id == incident_id), "dismissed"
         )
         return {"incident_id": incident_id, "status": status}
+
+    @app.post("/api/incidents/{incident_id}/accept")
+    async def accept_proposal(incident_id: str) -> dict:
+        """Send the drone the route the agent proposed for this incident."""
+
+        def find(snapshot: WorldSnapshot):
+            return next((i for i in snapshot.incidents if i.incident_id == incident_id), None)
+
+        before = find(rt.sim.snapshot())  # the proposal, in case the incident is not listed after
+        try:
+            rt.sim.accept_proposal(incident_id)
+        except KeyError:
+            raise HTTPException(404, f"unknown incident: {incident_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        after = find(rt.latest)
+        action = (after and after.applied_action) or (before and before.action)
+        route = (after and after.new_route) or (before and before.proposed_route) or []
+        return {
+            "incident_id": incident_id,
+            "status": after.status if after else "resolved",
+            "action": action,
+            "waypoints": [list(p) for p in route],
+        }
 
     @app.post("/api/jammers", status_code=201)
     async def add_jammer(config: JammerConfig) -> dict:
