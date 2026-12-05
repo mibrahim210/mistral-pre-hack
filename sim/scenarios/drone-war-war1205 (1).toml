@@ -1,0 +1,70 @@
+# Drone War, partie "war1205", exportée le 2026-12-05T14:58:54.609Z
+# 1 drone(s) d'attaque contre 2 zone(s) de défense (1 spoofer(s), 1 jammer(s)).
+# Les drones partent tous de la base (300, 2000) et visent une cible de [[targets]].
+# Une cible est touchée quand la position VRAIE d'un drone entre dans son radius_m.
+# Clés en plus du schéma sim_core (ignorées par le chargeur pydantic actuel, à brancher) :
+#   [[targets]], et dans [[drones]] : name, target, on_spoofing, on_jamming
+#   on_* = "dead_reckoning" (couper le GPS, tout droit) | "follow_gps" (garder le GPS) | "return_to_safe_zone" (repli base)
+name = "drone-war-war1205"
+seed = 7
+duration_s = 4320
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+cn0_noise_db = 0.3
+pos_noise_m = 1.5
+
+[[targets]]
+id = "T1"
+x = 5300
+y = 3300
+radius_m = 150
+
+[[targets]]
+id = "T2"
+x = 5500
+y = 2000
+radius_m = 150
+
+[[targets]]
+id = "T3"
+x = 5100
+y = 700
+radius_m = 150
+
+[[drones]]
+id = "bob"
+name = "BOB"
+speed_mps = 48
+# trajectoire choisie : [[978, 2770], [2392, 3583], [2699, 3221], [2802, 2648], [2836, 1876], [2495, 1179], [1531, 755], [500, 933], [568, 1828], [1060, 2388], [1634, 2689], [2235, 2538], [2344, 2053], [1955, 1473], [1689, 1363], [1060, 1596], [1668, 2149], [2044, 2327], [4530, 3030], [4120, 3112], [4796, 3522], [5363, 3720], [5739, 3385], [5459, 2900], [5117, 2648], [4831, 2156], [4967, 1561], [5213, 1425], [5486, 1077], [5534, 585], [5309, 202], [4776, 59], [3963, 380], [4038, 1063], [4209, 1179], [4428, 1322], [4503, 1404], [4714, 1746], [4769, 2210], [4653, 2402], [4585, 2661], [4803, 2880], [4926, 2866], [5432, 2661], [5541, 2634], [5807, 2354], [5923, 1951], [5889, 1555], [5500, 1391], [4885, 1363], [4387, 1309], [3867, 1090], [5300, 3300]], densifiée tous les 300 m
+waypoints = [[300, 2000], [4822, 2563], [4982, 2809], [5141, 3054], [5300, 3300]]
+target = "T1"
+on_spoofing = "dead_reckoning"
+on_jamming = "dead_reckoning"
+
+[[jammers]]
+id = "testtt"
+x = 5029
+y = 748
+deny_radius_m = 500
+path_loss_exponent = 4
+
+[[spoofers]]
+id = "attack"
+x = 5055
+y = 694
+radius_m = 700
+offset_x_m = 0
+offset_y_m = 400
+drift_mps = 4
+cn0_boost_db = 4
+
+[[safe_zones]]
+id = "base"
+x = 300
+y = 2000
+radius_m = 150
