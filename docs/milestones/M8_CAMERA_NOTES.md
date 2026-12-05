@@ -4,9 +4,9 @@ This document summarizes the live AirSim 3D camera integration, `X-Frame-Meta` p
 
 ## 1. AirSim Camera Settings
 
-- Active camera profile: [`m4_out/settings-mode-a-camera.json`](m4_out/settings-mode-a-camera.json) (copied to `C:\Users\mdibr\Documents\AirSim\settings.json` for simulator runs).
+- Active camera profile: [`m4_out/settings-mode-a-camera.json`](../../m4_out/settings-mode-a-camera.json) (copied to `C:\Users\mdibr\Documents\AirSim\settings.json` for simulator runs).
 - Original pre-M8b backup: `C:\Users\mdibr\Documents\AirSim\settings.json.m8-backup-20261203-213928`.
-- Baseline Mode A settings untouched: [`m4_out/settings-mode-a.json`](m4_out/settings-mode-a.json).
+- Baseline Mode A settings untouched: [`m4_out/settings-mode-a.json`](../../m4_out/settings-mode-a.json).
 - WSL `Ubuntu-22.04` NAT IPs (unchanged): `LocalHostIp=172.17.240.1`, `UdpIp=172.17.244.191`, `UdpPort=9003`, `ControlPort=9002`.
 
 | Camera | AirSim Key | Resolution | FOV | Pose (`X, Y, Z, Pitch, Roll, Yaw`) | Purpose |
