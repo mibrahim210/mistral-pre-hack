@@ -78,8 +78,11 @@ forecaster = "timestral"  # or "naive" (no model)
 When the operator raises a fresh alert on a drone flying its mission, it sends it `HOLD` and opens
 an incident. An agent is then briefed in plain language: "Drone alpha is caught in jamming, holding
 at reported position (x, y)", followed by its old trajectory, the safe zones, the map bounds, the
-alerts and a summary of its recent telemetry. It explains what the problem is, where on the route
-it happened and which zone to avoid, and decides one of three actions:
+alerts and a summary of its recent telemetry. The briefing also states the station's own estimate
+of the interference zone, a circle worked out from where degradation began and where the drone
+was stopped: "The station estimates the interference zone as a circle of radius R m centred on
+(x, y)". The agent explains what the problem is and where on the route it happened, and decides
+one of three actions:
 
 | Action | What it proposes |
 |---|---|
@@ -93,7 +96,10 @@ returns. It holds when neither is viable. Every position the agent sees is what 
 reported, never the truth.
 
 The model's route is not taken on trust: a local geometric planner checks it (inside the map,
-clear of the zone to avoid, ending where the action says) and repairs or replaces it when needed.
+clear of the station's zone, ending where the action says) and repairs or replaces it when needed.
+The model does not estimate the zone itself: the zone drawn on the map is always the station's,
+the one the route was checked against. A reroute proposed under spoofing becomes a return to the
+closest safe zone (or a hold), as the stub would decide.
 
 The incident is `analyzing` until the answer arrives, then `awaiting_route`, with the proposed
 route drawn on the map. The operator then has three choices:
@@ -116,7 +122,8 @@ instead. Settings:
 [operator]
 auto_hold = true          # stop a drone on a fresh alert and open an incident
 agent = "auto"            # auto | mistral | stub | off
-agent_model = "mistral-large-latest"   # default: $MISTRAL_MODEL, else this
+agent_model = "mistral-medium-latest"  # default: $MISTRAL_MODEL, else this (answers in
+                                       # seconds; reasoning models take over a minute)
 agent_timeout_s = 60
 agent_autonomy = "propose"   # propose: the operator accepts | execute: applied at once
 ```

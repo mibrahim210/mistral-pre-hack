@@ -284,7 +284,7 @@ def test_stub_agent_answers_at_once():
     # degradation began at x=24 and the hold is at x=30: the zone lies ahead, on the route
     assert inc.avoid_x > 30 and inc.avoid_y == pytest.approx(0)
     assert inc.avoid_radius_m >= 250
-    assert "new itinerary" in inc.request
+    assert inc.action in ("reroute", "return_to_safe_zone", "hold") and "propose" in inc.request
 
 
 def test_agent_from_config_stub_and_off():

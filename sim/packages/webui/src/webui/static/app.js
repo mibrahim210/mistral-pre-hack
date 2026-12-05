@@ -521,8 +521,11 @@
     ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
     ctx.fillStyle = css.text; ctx.font = (sel ? "700 " : "600 ") + "11px " + css.font;
+    // on the left near the map's right edge, where the label would be clipped
+    const right = view && px + 12 + ctx.measureText(id).width > view.ox + view.mw - 2;
+    ctx.textAlign = right ? "right" : "left";
+    ctx.fillText(id, right ? px - 12 : px + 12, py - 10);
     ctx.textAlign = "left";
-    ctx.fillText(id, px + 12, py - 10);
   }
 
 
@@ -686,7 +689,11 @@
   const openIncidents = () => allIncidents().filter(isOpen);
   const openIncFor = (id) => openIncidents().find((i) => i.drone_id === id) || null;
   const droneById = (id) => (snap ? snap.drones.find((v) => v.state.drone_id === id) : null) || null;
-  const isAwaiting = (v) => !!v && (v.waypoints || []).length === 1 && v.state.mode === "ARRIVED";
+  // a placed drone waiting for its first itinerary; not one that arrived at the end of a
+  // one-point route an incident gave it (a return to a safe zone, or the operator's own)
+  const isAwaiting = (v) => !!v && (v.waypoints || []).length === 1 && v.state.mode === "ARRIVED" &&
+    !allIncidents().some((i) => i.drone_id === v.state.drone_id && Array.isArray(i.new_route) &&
+      JSON.stringify(i.new_route) === JSON.stringify(v.waypoints));
   const isGone = (v) => /LAND/i.test(v.state.mode || "");
   const dronePos = (v) => (v.telemetry ? [v.telemetry.x, v.telemetry.y] : [v.state.x, v.state.y]);
   const hasAvoid = (i) => i && i.avoid_x != null && i.avoid_y != null && i.avoid_radius_m != null;
@@ -738,8 +745,18 @@
     ctx.fillStyle = css["deny-fill"]; ctx.globalAlpha = 0.5;
     ctx.beginPath(); ctx.arc(cx, cy, inc.avoid_radius_m * scale, 0, 2 * Math.PI); ctx.fill();
     ctx.globalAlpha = 1; ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = css.crit; ctx.font = "700 11px " + css.font; ctx.textAlign = "center";
-    ctx.fillText("AVOID " + Math.round(inc.avoid_radius_m) + " m", cx, cy + 4);
+    // at the top of the circle, not the centre: the centre is often the hold point and the drone
+    const r = inc.avoid_radius_m * scale;
+    ctx.font = "700 11px " + css.font; ctx.textAlign = "center";
+    haloText("AVOID " + Math.round(inc.avoid_radius_m) + " m", cx, r > 40 ? cy - r + 15 : cy - r - 5, css.crit);
+    ctx.restore();
+  }
+
+  // map text with a halo in the map colour, so it stays readable over lines and zone edges
+  function haloText(text, x, y, color) {
+    ctx.save();
+    ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = css["map-bg"];
+    ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
     ctx.restore();
   }
 
@@ -747,8 +764,9 @@
     const cx = X(z.x), cy = Y(z.y), r = z.radius_m * scale;
     ctx.lineWidth = 1.5; ctx.fillStyle = css["safe-fill"]; ctx.strokeStyle = css.safe;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = css.safe; ctx.font = "600 11px " + css.font; ctx.textAlign = "center";
-    ctx.fillText(z.zone_id, cx, r > 16 ? cy - r + 13 : cy - r - 5);
+    // below the circle: a route ending in the zone puts its arrow head on the centre
+    ctx.font = "600 11px " + css.font; ctx.textAlign = "center";
+    haloText(z.zone_id, cx, cy + r + 12, css.safe);
     ctx.textAlign = "left";
   }
 
@@ -774,8 +792,14 @@
     ctx.strokeStyle = css["map-bg"]; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(2, 0); ctx.lineTo(-11, 6); ctx.lineTo(-11, -6); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = css.proposal; ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
-    ctx.fillText("proposed " + inc.drone_id, (ex + px) / 2 + 8, (ey + py) / 2 - 7); // mid last leg: clear of the end marker
+    // beside the middle of the last leg, pushed off the line along its normal (upper side)
+    const len = Math.hypot(ex - px, ey - py) || 1;
+    let nx = -(ey - py) / len, ny = (ex - px) / len;
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    ctx.font = "600 11px " + css.font; ctx.textBaseline = "middle";
+    ctx.textAlign = Math.abs(nx) < 0.3 ? "center" : nx > 0 ? "left" : "right";
+    haloText("proposed " + inc.drone_id, (ex + px) / 2 + nx * 10, (ey + py) / 2 + ny * 10, css.proposal);
+    ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
   }
 
   function drawHoldMarker(inc, X, Y) {
@@ -783,8 +807,8 @@
     const cx = X(inc.hold_x), cy = Y(inc.hold_y);
     ctx.strokeStyle = css.crit; ctx.fillStyle = css["map-bg"]; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.rect(cx - 5, cy - 5, 10, 10); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = css.crit; ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
-    ctx.fillText("HOLD " + inc.drone_id, cx + 9, cy + 15);
+    ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
+    haloText("HOLD " + inc.drone_id, cx + 9, cy + 15, css.crit);
   }
 
   function drawDraft(X, Y) {
@@ -1038,6 +1062,7 @@
     open.textContent = ""; closed.textContent = "";
     const opens = all.filter(isOpen), done = all.filter((i) => !isOpen(i)).slice(-5).reverse();
     $("incidents-count").textContent = opens.length ? String(opens.length) : "";
+    $("incidents-count").hidden = !opens.length;
     if (!opens.length && all.length) open.appendChild(el("p", "muted small", "No open incidents."));
     for (const inc of opens.slice().reverse()) open.appendChild(incidentCard(inc));
     const det = $("incidents-closed-wrap");
