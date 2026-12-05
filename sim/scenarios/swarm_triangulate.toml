@@ -1,0 +1,50 @@
+# 6-drone wedge swarm in Triangulation & Mapping mode approaching two jammers.
+# Drones halt immediately on jamming rim contact (preserving valid GNSS fixes and C/N0
+# readings), triangulate the emitter(s) with calibrated confidence, and query Mistral
+# (or the deterministic local stub) for human-approvable tactical options.
+name = "swarm_triangulate"
+seed = 42
+duration_s = 1200
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+
+[operator]
+mode = "triangulate_map"
+immediate_edge_stop = true
+edge_cn0_drop_db = 3.5
+edge_persist_s = 2
+triangulate_every_s = 2.0
+decision_collect_s = 10.0
+rf_cell_size_m = 150.0
+agent = "auto"
+
+[[swarms]]
+id = "swarm-1"
+prefix = "s1"
+count = 6
+formation = "wedge"
+spacing_m = 280
+speed_mps = 15
+wind_mps = 0.5
+ml_drift_mps = 0.12
+ml_speed_factor = 0.75
+waypoints = [[650, 2000], [5500, 2000]]
+
+[[jammers]]
+id = "jam-central"
+x = 3000
+y = 2080
+deny_radius_m = 520
+path_loss_exponent = 4.0
+
+[[jammers]]
+id = "jam-south"
+x = 4300
+y = 900
+deny_radius_m = 400
+path_loss_exponent = 4.0

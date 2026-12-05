@@ -15,24 +15,46 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from operator_station.agent import IncidentContext, StubAgent, summarize_telemetry
+from operator_station.agent import (
+    IncidentContext,
+    StubAgent,
+    SwarmDecisionContext,
+    summarize_telemetry,
+)
+from operator_station.triangulator import (
+    RFMapper,
+    compute_bypass_waypoints,
+    compute_fallback_waypoints,
+    compute_ml_transit_info,
+    compute_probe_waypoints,
+    compute_retarget_waypoints,
+    sort_emitters_for_swarm,
+    summarize_rf_map,
+)
 from sim_core import (
     Anomaly,
     BandInterference,
     DroneConfig,
     DroneState,
     DroneView,
+    EmitterEstimate,
     ForecastBand,
     Incident,
     Interference,
     JammerConfig,
     JammerInfo,
+    NavMode,
+    OperatorMode,
     Scenario,
     SpoofEffect,
     SpooferConfig,
     SpooferInfo,
+    SwarmConfig,
+    SwarmDecision,
     Telemetry,
     WorldSnapshot,
+    expand_swarm,
+    expand_swarms,
     load_scenario,
 )
 
@@ -60,6 +82,8 @@ class _Drone:
     est_y: float
     rng: random.Random
     mode: str = "MISSION"
+    nav_mode: NavMode = "GNSS"
+    ml_drift_est_m: float = 0.0
     heading: float = 0.0
     speed: float = 0.0
     target: int = 1
@@ -75,6 +99,9 @@ class _Drone:
     forecast_ts: float = -1e9
     loop: bool = False
     rerouted: bool = False
+    edge_streak: int = 0
+    cleared: bool = False
+    orig_route: list[tuple[float, float]] = field(default_factory=list)
     history: deque[Telemetry] = field(default_factory=lambda: deque(maxlen=HISTORY_ROWS))
 
 
@@ -90,7 +117,8 @@ class FakeSimulation:
         self.ticks = 0
         self._jammers: dict[str, JammerConfig] = {j.id: j for j in scenario.jammers}
         self._drones: dict[str, _Drone] = {}
-        for i, cfg in enumerate(scenario.drones):
+        expanded = expand_swarms(scenario)
+        for i, cfg in enumerate(expanded):
             self._drones[cfg.id] = self._make_drone(cfg, scenario.seed + i)
         self._spoofers: dict[str, SpooferConfig] = {s.id: s for s in scenario.spoofers}
         self._alerts: list[Anomaly] = []
@@ -98,15 +126,27 @@ class FakeSimulation:
         self._incidents: dict[str, Incident] = {}
         self._open: dict[str, str] = {}  # drone_id -> open incident id
         self._agent_wait: dict[str, int] = {}  # incident id -> ticks left "analyzing"
+        self._mode: OperatorMode = scenario.operator.mode
+        self._mapper = RFMapper(
+            world_width_m=scenario.world.width_m,
+            world_height_m=scenario.world.height_m,
+            cell_size_m=scenario.operator.rf_cell_size_m,
+        )
+        self._emitters: list[EmitterEstimate] = []
+        self._decisions: dict[str, SwarmDecision] = {}
+        self._open_decisions: dict[str, str] = {}
+        self._retargets: dict[str, str] = {}
+        self._probe_drones: dict[str, set[str]] = {}
 
     @staticmethod
     def _make_drone(cfg: DroneConfig, seed: int) -> _Drone:
         rng = random.Random(seed)
         wx, wy = cfg.waypoints[0]
         ang = rng.uniform(0, 2 * math.pi)
+        wps = [(float(x), float(y)) for x, y in cfg.waypoints]
         return _Drone(
             cfg,
-            [(float(x), float(y)) for x, y in cfg.waypoints],
+            list(wps),
             wx,
             wy,
             wx,
@@ -115,6 +155,7 @@ class FakeSimulation:
             wind=(cfg.wind_mps * math.cos(ang), cfg.wind_mps * math.sin(ang)),
             target=1 if len(cfg.waypoints) > 1 else 0,
             loop=cfg.loop,
+            orig_route=list(wps),
         )
 
     @classmethod
@@ -179,9 +220,139 @@ class FakeSimulation:
             d.mode = "HOLD"
         elif action == "RESUME" and d.mode == "HOLD":
             d.mode = "MISSION"
+            d.cleared = True
         elif action == "LAND" and d.mode in ("MISSION", "HOLD"):
             d.mode = "LANDING"
             d.landing_left = LANDING_TICKS
+
+    def set_nav_mode(self, drone_id: str, nav_mode: NavMode) -> None:
+        d = self._drones[drone_id]  # KeyError when unknown
+        if d.mode not in ("LANDING", "LANDED"):
+            d.nav_mode = nav_mode
+            if nav_mode == "ML_NAV":
+                d.cleared = True
+
+    def add_swarm(self, config: SwarmConfig) -> list[str]:
+        default_edge = (
+            self._mode == "triangulate_map" or self.scenario.operator.immediate_edge_stop
+        )
+        members = expand_swarm(config, self.scenario.world, default_edge_stop=default_edge)
+        for cfg in members:
+            if cfg.id in self._drones:
+                raise ValueError(f"drone id already used: {cfg.id}")
+        added: list[str] = []
+        for cfg in members:
+            self.add_drone(cfg)
+            added.append(cfg.id)
+        return added
+
+    def send_swarm_command(
+        self, swarm_id: str, action: str, nav_mode: NavMode | None = None
+    ) -> list[str]:
+        members = [did for did, d in self._drones.items() if d.cfg.swarm_id == swarm_id]
+        if not members:
+            raise KeyError(swarm_id)
+        if action == "SET_NAV_MODE":
+            if nav_mode is None:
+                raise ValueError("SET_NAV_MODE requires nav_mode")
+            for did in members:
+                self.set_nav_mode(did, nav_mode)
+        else:
+            for did in members:
+                self.send_command(did, action)
+        return members
+
+    def set_mode(self, mode: OperatorMode) -> None:
+        self._mode = mode
+        if mode == "triangulate_map":
+            self._emitters = self._mapper.triangulate(self.now)
+        else:
+            for d in self._drones.values():
+                d.edge_streak = 0
+
+    def execute_decision(self, decision_id: str, option_id: str) -> SwarmDecision:
+        dec = self._decisions[decision_id]  # KeyError if unknown
+        if dec.status not in ("mapping", "analyzing", "awaiting_decision"):
+            raise ValueError(f"decision {decision_id} is already {dec.status}")
+        opt = next((o for o in dec.options if o.option_id == option_id), None)
+        if opt is None:
+            raise KeyError(option_id)
+        per = opt.per_drone_waypoints or {}
+        dids = [did for did in opt.drone_ids if did in self._drones] or list(self._drones)
+        if opt.kind in ("FALLBACK", "REROUTE_BYPASS"):
+            for did in dids:
+                wps = per.get(did) or opt.waypoints
+                if wps:
+                    self.set_nav_mode(did, "GNSS")
+                    self.set_route(did, list(wps))
+                    self._drones[did].cleared = True
+        elif opt.kind == "RETARGET_EMITTER":
+            eid = opt.target_emitter_id or (dec.emitters[0].emitter_id if dec.emitters else None)
+            for did in dids:
+                wps = per.get(did) or opt.waypoints
+                if wps:
+                    self.set_nav_mode(did, "ML_NAV")
+                    self.set_route(did, list(wps))
+                    self._drones[did].cleared = True
+                    if eid:
+                        self._retargets[did] = eid
+        elif opt.kind == "PROCEED_ML_NAV":
+            for did in dids:
+                d = self._drones[did]
+                self.set_nav_mode(did, "ML_NAV")
+                d.cleared = True
+                wps = per.get(did)
+                if wps:
+                    self.set_route(did, list(wps))
+                elif d.mode == "ARRIVED" or (d.orig_route and d.route != d.orig_route):
+                    fallback_wps = (d.orig_route[-1:] if d.orig_route else None) or opt.waypoints
+                    if fallback_wps:
+                        self.set_route(did, list(fallback_wps))
+                elif d.mode == "HOLD":
+                    self.send_command(did, "RESUME")
+        elif opt.kind == "PROBE_TRIANGULATE":
+            launched: set[str] = set()
+            for did in dids:
+                wps = per.get(did) or opt.waypoints
+                if wps:
+                    self.set_nav_mode(did, "GNSS")
+                    self.set_route(did, list(wps))
+                    self._drones[did].cleared = True
+                    launched.add(did)
+            dec.chosen_option_id = opt.option_id
+            dec.status = "mapping"
+            dec.updated_ts = self.now
+            self._probe_drones[dec.decision_id] = launched
+            return dec.model_copy(deep=True)
+        dec.chosen_option_id = opt.option_id
+        dec.status = "executed"
+        dec.resolved_ts = self.now
+        dec.updated_ts = self.now
+        self._open_decisions.pop(dec.swarm_id, None)
+        self._probe_drones.pop(dec.decision_id, None)
+        return dec.model_copy(deep=True)
+
+    def reanalyze_decision(self, decision_id: str) -> SwarmDecision:
+        dec = self._decisions[decision_id]
+        if dec.status not in ("mapping", "analyzing", "awaiting_decision"):
+            raise ValueError(f"decision {decision_id} is already {dec.status}")
+        self._analyze_decision(dec, self.now)
+        return dec.model_copy(deep=True)
+
+    def dismiss_decision(self, decision_id: str, resume: bool = True) -> SwarmDecision:
+        dec = self._decisions[decision_id]
+        if dec.status not in ("mapping", "analyzing", "awaiting_decision"):
+            raise ValueError(f"decision {decision_id} is already {dec.status}")
+        dec.status = "dismissed"
+        dec.resolved_ts = self.now
+        dec.updated_ts = self.now
+        self._open_decisions.pop(dec.swarm_id, None)
+        if resume:
+            for did in dec.affected_drones:
+                if did in self._drones:
+                    self._drones[did].cleared = True
+                    self.send_command(did, "RESUME")
+        return dec.model_copy(deep=True)
 
     def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None:
         d = self._drones[drone_id]  # KeyError when unknown
@@ -226,14 +397,32 @@ class FakeSimulation:
         for drone_id, d in self._drones.items():
             v = last.get(drone_id) or self._view(d, ts, 0.0, jammers, False)
             drones.append(
-                v.model_copy(update={"waypoints": list(d.route), "target_index": _target(d)})
+                v.model_copy(
+                    update={
+                        "state": v.state.model_copy(
+                            update={
+                                "mode": d.mode,
+                                "nav_mode": d.nav_mode,
+                                "swarm_id": d.cfg.swarm_id,
+                            }
+                        ),
+                        "waypoints": list(d.route),
+                        "target_index": _target(d),
+                    }
+                )
             )
+        tri = self._mode == "triangulate_map"
         return self._last.model_copy(
             update={
                 "jammers": self._jammer_info(self._last.ts),
                 "spoofers": self._spoofer_info(self._last.ts),
                 "drones": drones,
                 "incidents": self._incident_list(),
+                "mode": self._mode,
+                "emitter_estimates": [e.model_copy(deep=True) for e in self._emitters] if tri else [],
+                "rf_map": self._mapper.rf_map() if tri else [],
+                "rf_cell_size_m": self.scenario.operator.rf_cell_size_m,
+                "swarm_decisions": [x.model_copy(deep=True) for x in self._decisions.values()] if tri else [],
             }
         )
 
@@ -287,8 +476,11 @@ class FakeSimulation:
         if len(wps) == 1 and not d.rerouted and not d.loop:  # a start position: nowhere to go
             d.mode, d.speed = "ARRIVED", 0.0
             return
-        remaining = d.cfg.speed_mps * dt
-        d.speed = d.cfg.speed_mps if dt > 0 else 0.0
+        eff_speed = (
+            d.cfg.speed_mps * d.cfg.ml_speed_factor if d.nav_mode == "ML_NAV" else d.cfg.speed_mps
+        )
+        remaining = eff_speed * dt
+        d.speed = eff_speed if dt > 0 else 0.0
         while remaining > 1e-9:
             tx, ty = wps[d.target]
             dist = math.hypot(tx - d.x, ty - d.y)
@@ -315,6 +507,11 @@ class FakeSimulation:
             if commit:
                 self._move(d, dt)
             views.append(self._view(d, ts, dt, jammers, commit))
+        if commit and self._mode == "triangulate_map":
+            if int(ts) % max(1, int(self.scenario.operator.triangulate_every_s)) == 0:
+                self._emitters = self._mapper.triangulate(ts)
+            self._tick_decisions(ts)
+        tri = self._mode == "triangulate_map"
         return WorldSnapshot(
             ts=ts,
             width_m=self.scenario.world.width_m,
@@ -325,6 +522,11 @@ class FakeSimulation:
             alerts=list(self._alerts),
             incidents=self._incident_list(),
             store="memory",
+            mode=self._mode,
+            emitter_estimates=[e.model_copy(deep=True) for e in self._emitters] if tri else [],
+            rf_map=self._mapper.rf_map() if tri else [],
+            rf_cell_size_m=self.scenario.operator.rf_cell_size_m,
+            swarm_decisions=[x.model_copy(deep=True) for x in self._decisions.values()] if tri else [],
         )
 
     def _view(
@@ -368,10 +570,19 @@ class FakeSimulation:
                 sd = 0.25 + abs(rng.gauss(0, 0.05))
                 n_sats, fix = N_SATS, True
         if commit:
-            if fix:
+            if d.nav_mode == "ML_NAV":
+                if dt > 0 and d.mode == "MISSION":
+                    sig = d.cfg.ml_drift_mps * math.sqrt(dt)
+                    d.est_x = d.x + rng.gauss(0, sig)
+                    d.est_y = d.y + rng.gauss(0, sig)
+                    d.ml_drift_est_m = round(math.hypot(d.ml_drift_est_m, sig * math.sqrt(2.0)), 2)
+                else:
+                    d.est_x, d.est_y = d.x, d.y
+            elif fix:
                 ox, oy = d.spoof_offset
                 d.est_x = d.x + ox + rng.gauss(0, cfg.pos_noise_m)
                 d.est_y = d.y + oy + rng.gauss(0, cfg.pos_noise_m)
+                d.ml_drift_est_m = 0.0
             elif dt > 0:  # dead reckoning with unmodelled wind
                 dx = d.speed * math.cos(d.heading) * dt if d.mode == "MISSION" else 0.0
                 dy = d.speed * math.sin(d.heading) * dt if d.mode == "MISSION" else 0.0
@@ -389,6 +600,9 @@ class FakeSimulation:
             cn0_std=sd,
             sat_count=n_sats,
             target_index=_target(d),
+            nav_mode=d.nav_mode,
+            swarm_id=d.cfg.swarm_id,
+            ml_drift_est_m=d.ml_drift_est_m,
         )
         state = DroneState(
             ts=ts,
@@ -398,9 +612,15 @@ class FakeSimulation:
             heading_rad=d.heading,
             speed_mps=d.speed,
             mode=d.mode,  # type: ignore[arg-type]
+            nav_mode=d.nav_mode,
+            swarm_id=d.cfg.swarm_id,
         )
         if commit:
+            d.telemetry = tel
             d.history.append(tel)
+            self._mapper.ingest_one(tel)
+            if self._mode == "triangulate_map":
+                self._check_edge_stop(d, ts, tel)
             self._detect(d, ts, tel, drop)
             self._forecast(d, ts)
         return DroneView(
@@ -494,9 +714,188 @@ class FakeSimulation:
         if fresh:
             self._on_fresh(d, ts, tel, fresh)
 
+    def _check_edge_stop(self, d: _Drone, ts: float, tel: Telemetry) -> None:
+        if d.nav_mode == "ML_NAV" or d.mode != "MISSION":
+            return
+        baseline = self._mapper.drone_baseline(d.cfg.id)
+        thresh = self.scenario.operator.edge_cn0_drop_db
+        degraded = (not tel.fix_valid) or (tel.avg_cn0 is None) or (tel.avg_cn0 < baseline - thresh)
+        spoofed = (
+            tel.fix_valid
+            and tel.avg_cn0 is not None
+            and tel.cn0_std is not None
+            and tel.cn0_std < 0.65
+            and tel.avg_cn0 > baseline + 1.5
+        )
+        anomalous = degraded or spoofed
+        if d.cleared:
+            if not anomalous:
+                d.cleared = False
+            return
+        if anomalous:
+            d.edge_streak += 1
+            if d.edge_streak >= self.scenario.operator.edge_persist_s:
+                d.mode = "HOLD"
+                d.edge_streak = 0
+                self._open_swarm_decision(d, ts)
+        else:
+            d.edge_streak = 0
+
+    def _open_swarm_decision(self, d: _Drone, ts: float) -> None:
+        sid = d.cfg.swarm_id or "fleet"
+        open_id = self._open_decisions.get(sid)
+        if open_id is not None:
+            dec = self._decisions[open_id]
+            if d.cfg.id not in dec.affected_drones:
+                dec.affected_drones = [*dec.affected_drones, d.cfg.id]
+            dec.updated_ts = ts
+            return
+        self._emitters = self._mapper.triangulate(ts)
+        dec_id = f"dec-{len(self._decisions) + 1}-{sid}"
+        dec = SwarmDecision(
+            decision_id=dec_id,
+            swarm_id=sid,
+            opened_ts=ts,
+            updated_ts=ts,
+            status="mapping",
+            affected_drones=[d.cfg.id],
+            emitters=[e.model_copy(deep=True) for e in self._emitters],
+        )
+        self._decisions[dec_id] = dec
+        self._open_decisions[sid] = dec_id
+
+    def _tick_decisions(self, ts: float) -> None:
+        for did, eid in list(self._retargets.items()):
+            d = self._drones.get(did)
+            em = next((e for e in self._emitters if e.emitter_id == eid), None)
+            if d is None or em is None:
+                continue
+            dist = math.hypot(d.est_x - em.x, d.est_y - em.y)
+            if dist <= 120.0 or (d.mode == "ARRIVED" and dist <= 320.0):
+                tel = d.telemetry
+                baseline = self._mapper.drone_baseline(did)
+                if em.kind == "spoofer":
+                    confirmed = (
+                        tel is not None
+                        and tel.fix_valid
+                        and tel.avg_cn0 is not None
+                        and tel.cn0_std is not None
+                        and tel.cn0_std < 0.65
+                        and tel.avg_cn0 > baseline + 1.5
+                    )
+                else:
+                    confirmed = (
+                        tel is None
+                        or (not tel.fix_valid)
+                        or (tel.avg_cn0 is None)
+                        or (tel.sat_count < 6)
+                        or ((baseline - tel.avg_cn0) >= 8.0)
+                    )
+                if confirmed:
+                    self._mapper.confirm_emitter(eid)
+                    self._emitters = self._mapper.triangulate(ts)
+                    for dec in self._decisions.values():
+                        dec.emitters = [
+                            e.model_copy(update={"status": "confirmed"})
+                            if e.emitter_id == eid
+                            else e
+                            for e in dec.emitters
+                        ]
+                d.mode = "HOLD"
+                del self._retargets[did]
+        for dec_id in list(self._open_decisions.values()):
+            dec = self._decisions[dec_id]
+            dec.emitters = [e.model_copy(deep=True) for e in self._emitters]
+            if dec.status == "mapping":
+                probes = self._probe_drones.get(dec_id)
+                if probes:
+                    probes_done = all(
+                        (pd := self._drones.get(pid)) is None
+                        or pd.mode in ("HOLD", "ARRIVED", "LANDED")
+                        for pid in probes
+                    )
+                    if probes_done or (ts - dec.updated_ts) >= 180.0:
+                        self._probe_drones.pop(dec_id, None)
+                        self._analyze_decision(dec, ts)
+                elif (
+                    ts - dec.opened_ts >= self.scenario.operator.decision_collect_s
+                    or len(dec.affected_drones) >= 3
+                ):
+                    self._analyze_decision(dec, ts)
+
+    def _analyze_decision(self, dec: SwarmDecision, ts: float) -> None:
+        self._emitters = self._mapper.triangulate(ts)
+        members = [
+            d for d in self._drones.values() if (d.cfg.swarm_id or "fleet") == dec.swarm_id
+        ] or list(self._drones.values())
+        w, h = self.scenario.world.width_m, self.scenario.world.height_m
+        drones_summary = [
+            {
+                "drone_id": d.cfg.id,
+                "mode": d.mode,
+                "nav_mode": d.nav_mode,
+                "x": round(d.est_x, 1),
+                "y": round(d.est_y, 1),
+                "fix_valid": d.telemetry.fix_valid if d.telemetry else True,
+                "avg_cn0": d.telemetry.avg_cn0 if d.telemetry else None,
+            }
+            for d in members
+        ]
+        ordered = sort_emitters_for_swarm(self._emitters, drones_summary)
+        dec.emitters = [e.model_copy(deep=True) for e in ordered]
+        target = (
+            members[0].orig_route[-1]
+            if members and members[0].orig_route
+            else (members[0].route[-1] if members and members[0].route else None)
+        )
+        ml_per = {
+            d.cfg.id: (list(d.orig_route[d.target :]) if d.route == d.orig_route and d.target < len(d.orig_route) else d.orig_route[-1:])
+            for d in members
+            if d.orig_route
+        }
+        rf = self._mapper.rf_map()
+        ml_info = compute_ml_transit_info(drones_summary, ordered, target)
+        if ml_per:
+            ml_info["per_drone_waypoints"] = ml_per
+        cand = {
+            "fallback": compute_fallback_waypoints(drones_summary, ordered, w, h),
+            "bypass": compute_bypass_waypoints(drones_summary, ordered, target, rf, w, h),
+            "retargets": {
+                e.emitter_id: compute_retarget_waypoints(e, drones_summary, w, h)
+                for e in ordered
+            },
+            "ml_nav": ml_info,
+            "probe": (
+                compute_probe_waypoints(drones_summary, ordered[0], w, h)
+                if ordered
+                else None
+            ),
+        }
+        ctx = SwarmDecisionContext(
+            swarm_id=dec.swarm_id,
+            ts=ts,
+            world_width_m=w,
+            world_height_m=h,
+            mission_target=target,
+            drones=drones_summary,
+            emitters=list(ordered),
+            rf_map_summary=summarize_rf_map(rf, ordered, w, h),
+            candidate_actions=cand,
+        )
+        ans = StubAgent().analyze_swarm(ctx)
+        dec.agent = "stub"
+        dec.summary = ans.summary
+        dec.analysis = ans.analysis
+        dec.recommended_option_id = ans.recommended_option_id
+        dec.options = ans.options
+        dec.status = "awaiting_decision"
+        dec.updated_ts = ts
+
     # ---- incidents -------------------------------------------------------
     def _on_fresh(self, d: _Drone, ts: float, tel: Telemetry, fresh: list[Anomaly]) -> None:
         """Hold the drone and open an incident, or add to the one already open."""
+        if self._mode == "triangulate_map":
+            return
         open_id = self._open.get(d.cfg.id)
         if open_id is not None:
             inc = self._incidents[open_id]
@@ -587,7 +986,8 @@ def add_demo_spoofer(sim: FakeSimulation) -> None:
     """Put a spoofer on the first drone's route, about 1/4 of the way along it."""
     if not sim._drones or sim._spoofers:
         return
-    (x0, y0), (x1, y1) = (sim.scenario.drones[0].waypoints + [(0.0, 0.0)])[:2]
+    first_route = next(iter(sim._drones.values())).route
+    (x0, y0), (x1, y1) = (list(first_route) + [(0.0, 0.0)])[:2]
     sim.add_spoofer(
         SpooferConfig(
             id="spoof-demo",

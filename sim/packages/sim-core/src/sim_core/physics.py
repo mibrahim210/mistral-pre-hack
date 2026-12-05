@@ -72,6 +72,22 @@ def j_s_for_cn0(
     return 10.0 * math.log10(term * q * rc_hz)
 
 
+def safe_j_s_for_cn0(
+    observed_cn0_dbhz: float,
+    clean_cn0_dbhz: float = NOMINAL_CN0_DBHZ,
+    min_drop_db: float = 0.5,
+    q: float = DEFAULT_Q,
+    rc_hz: float = CHIP_RATE_HZ,
+) -> float | None:
+    """Like :func:`j_s_for_cn0`, returning ``None`` when ``observed_cn0_dbhz`` is not below
+    ``clean_cn0_dbhz - min_drop_db`` (or not finite) instead of raising ``ValueError``."""
+    if not (math.isfinite(observed_cn0_dbhz) and math.isfinite(clean_cn0_dbhz)):
+        return None
+    if observed_cn0_dbhz >= clean_cn0_dbhz - max(min_drop_db, 1e-6):
+        return None
+    return j_s_for_cn0(observed_cn0_dbhz, clean_cn0_dbhz, q=q, rc_hz=rc_hz)
+
+
 def radius_for_cn0(
     power_w: float,
     target_cn0_dbhz: float,

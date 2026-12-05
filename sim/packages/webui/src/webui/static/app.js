@@ -12,6 +12,12 @@
   let view = null;         // last map transform: { ox, oy, mw, mh, scale, wm, hm }
   let adding = false;      // add-drone mode: the next map click places a drone
   let addBusy = false;
+  let spawningSwarm = null; // swarm spawn mode: { origin: [x, y]|null, cursor: [x, y]|null, busy }
+  let hideTruth = false;    // Operator View fog-of-war toggle
+  let hoveredOption = null; // DecisionOption hovered for live trajectory preview
+  let decErr = {};          // decision_id -> inline error text
+  let lastEmSig = "";
+  let lastDecSig = "";
   let pendingDraw = null;  // id of a drone just placed: draw its itinerary once it is in a snapshot
   let drawing = null;      // itinerary draw mode: { id, pts: [[x, y]...], cursor: [x, y]|null, busy }
   let incErr = {};         // incident_id -> inline error text
@@ -47,7 +53,8 @@
     const s = getComputedStyle(document.documentElement);
     for (const k of ["bg", "panel", "text", "muted", "border", "accent", "grid", "grid-strong",
       "map-bg", "map-edge", "ok", "warn", "crit", "deny", "deny-fill", "degrade",
-      "degrade-fill", "inactive", "route", "spoof", "spoof-fill", "band", "forecast", "font"]) {
+      "degrade-fill", "inactive", "route", "spoof", "spoof-fill", "ml", "ml-fill",
+      "band", "forecast", "font"]) {
       css[k] = s.getPropertyValue("--" + k).trim();
     }
   }
@@ -78,7 +85,8 @@
       for (const o of [trails, observed, segments, spans]) for (const k in o) delete o[k];
       lastAlertSig = "";
       drawing = null; incErr = {}; lastIncSig = "";
-      adding = false; pendingDraw = null;
+      adding = false; spawningSwarm = null; hoveredOption = null; decErr = {}; lastEmSig = ""; lastDecSig = "";
+      pendingDraw = null;
     }
     lastTs = data.ts;
     snap = data;
@@ -94,6 +102,7 @@
     updateHeader();
     updateFleet();
     updateAlerts();
+    updateDecisions();
     updateIncidents();
     updateBanner();
     updateDrawBar();
@@ -162,27 +171,76 @@
     if (document.activeElement !== sp) {
       for (const o of sp.options) if (Number(o.value) === status.speed) sp.value = o.value;
     }
+    const om = $("op-mode");
+    if (om && snap && document.activeElement !== om && snap.mode) {
+      om.value = snap.mode;
+    }
   }
 
   // ---- fleet table -----------------------------------------------------
   const rows = {};
+  const swarmRows = {};
   function updateFleet() {
     const body = $("fleet-body");
     if (!snap) return;
     if (!snap.drones.length) {
       for (const id of Object.keys(rows)) forgetDrone(id);
-      body.innerHTML = '<tr><td colspan="9" class="muted">No drones yet. Click "Add drone", then click the map.</td></tr>';
+      for (const sid of Object.keys(swarmRows)) { swarmRows[sid].remove(); delete swarmRows[sid]; }
+      body.innerHTML = '<tr><td colspan="10" class="muted">No drones yet. Click "Add drone" or "Spawn swarm", then click the map.</td></tr>';
       return;
     }
-    if (body.querySelector("td[colspan]")) body.innerHTML = "";
+    if (body.querySelector("td[colspan]:not(.swarm-cell)")) body.innerHTML = "";
     const seen = new Set();
+    const seenSwarms = new Set();
+    const swarmCounts = {};
     for (const v of snap.drones) {
+      const sid = v.state.swarm_id;
+      if (sid) swarmCounts[sid] = (swarmCounts[sid] || 0) + 1;
+    }
+    const ordered = snap.drones.map((v, idx) => ({ v, idx })).sort((a, b) => {
+      const sa = a.v.state.swarm_id || "\uffff", sb = b.v.state.swarm_id || "\uffff";
+      return sa < sb ? -1 : sa > sb ? 1 : a.idx - b.idx;
+    }).map((x) => x.v);
+    const desiredNodes = [];
+    for (const v of ordered) {
       const id = v.state.drone_id;
+      const sid = v.state.swarm_id;
+      if (sid && !seenSwarms.has(sid)) {
+        seenSwarms.add(sid);
+        let srow = swarmRows[sid];
+        if (!srow) {
+          srow = document.createElement("tr");
+          srow.className = "swarm-row";
+          srow.innerHTML = '<td colspan="10" class="swarm-cell"><div class="swarm-bar">' +
+            '<span><strong class="sw-id"></strong> <span class="muted sw-cnt"></span></span>' +
+            '<span class="swarm-bar-actions">' +
+            '<button type="button" data-sa="HOLD">Hold all</button>' +
+            '<button type="button" data-sa="RESUME">Resume all</button>' +
+            '<button type="button" data-sa="ML_NAV">ML-Nav all</button>' +
+            '<button type="button" data-sa="GNSS">GNSS all</button>' +
+            '</span></div></td>';
+          srow.addEventListener("click", (e) => {
+            const b = e.target.closest("button");
+            if (!b) return;
+            const sa = b.dataset.sa;
+            const payload = (sa === "ML_NAV" || sa === "GNSS")
+              ? { action: "SET_NAV_MODE", nav_mode: sa }
+              : { action: sa };
+            postJson("/api/swarms/" + encodeURIComponent(sid) + "/command", payload);
+          });
+          swarmRows[sid] = srow;
+          body.appendChild(srow);
+        }
+        srow.querySelector(".sw-id").textContent = "Swarm: " + sid;
+        srow.querySelector(".sw-cnt").textContent = "(" + swarmCounts[sid] + " drones)";
+        desiredNodes.push(srow);
+      }
       seen.add(id);
       let tr = rows[id];
       if (!tr) {
         tr = document.createElement("tr");
-        tr.innerHTML = '<td class="id"></td><td class="mode"></td><td><span class="pill fix"></span></td><td><span class="pill alert"></span></td>' +
+        tr.innerHTML = '<td class="id"></td><td class="mode"></td><td><button type="button" class="nav-btn"></button></td>' +
+          '<td><span class="pill fix"></span></td><td><span class="pill alert"></span></td>' +
           '<td class="num sats"></td><td class="num cn0"></td><td class="num err"></td>' +
           '<td class="num js"></td><td><div class="row-actions">' +
           '<button type="button" data-a="HOLD">Hold</button>' +
@@ -191,6 +249,14 @@
           '<button type="button" data-a="DRAW" title="Draw a new itinerary on the map">Draw</button>' +
           '<button type="button" data-a="REMOVE" title="Remove this drone">Remove</button></div></td>';
         tr.addEventListener("click", (e) => {
+          const nb = e.target.closest("button.nav-btn");
+          if (nb) {
+            e.stopPropagation();
+            const cur = nb.dataset.nav || "GNSS";
+            const nxt = cur === "ML_NAV" ? "GNSS" : "ML_NAV";
+            postJson("/api/drones/" + encodeURIComponent(id) + "/nav-mode", { nav_mode: nxt });
+            return;
+          }
           const b = e.target.closest("button");
           if (b && b.dataset.a === "DRAW") { startDraw(id); return; }
           if (b && b.dataset.a === "REMOVE") { removeDrone(id); return; }
@@ -207,7 +273,9 @@
         rows[id] = tr;
         body.appendChild(tr);
       }
-      const t = v.telemetry, st = droneStatus(v), err = posError(v), js = maxJS(v);
+      desiredNodes.push(tr);
+      const t = v.telemetry, st = droneStatus(v), err = hideTruth ? null : posError(v), js = hideTruth ? null : maxJS(v);
+      const navMode = v.state.nav_mode || (t && t.nav_mode) || "GNSS";
       tr.classList.toggle("sel", selected === id);
       tr.querySelector(".id").textContent = id;
       const modeTd = tr.querySelector(".mode");
@@ -221,6 +289,11 @@
         p.className = "pill pill-critical needs"; p.textContent = "Incident";
         modeTd.append(" ", p);
       }
+      const navBtn = tr.querySelector(".nav-btn");
+      navBtn.dataset.nav = navMode;
+      navBtn.textContent = navMode === "ML_NAV" ? "ML-NAV" : "GNSS";
+      navBtn.className = "nav-btn " + (navMode === "ML_NAV" ? "ml" : "gnss");
+      navBtn.title = navMode === "ML_NAV" ? "Switch back to GNSS" : "Switch to non-GPS ML control";
       const pill = tr.querySelector(".fix");
       pill.textContent = statusLabel[st];
       pill.className = "pill fix " + { ok: "pill-ok", warn: "pill-warn", crit: "pill-critical" }[st];
@@ -235,6 +308,12 @@
     }
     for (const id of Object.keys(rows)) {
       if (!seen.has(id)) forgetDrone(id);
+    }
+    for (const sid of Object.keys(swarmRows)) {
+      if (!seenSwarms.has(sid)) { swarmRows[sid].remove(); delete swarmRows[sid]; }
+    }
+    for (let i = 0; i < desiredNodes.length; i++) {
+      if (body.children[i] !== desiredNodes[i]) body.insertBefore(desiredNodes[i], body.children[i] || null);
     }
   }
   function forgetDrone(id) {
@@ -251,7 +330,7 @@
   }
 
   function refreshSelection() {
-    updateFleet(); updateAlertSel(); updateIncidents(); updateDrawBar(); draw(); drawChart();
+    updateFleet(); updateAlertSel(); updateDecisions(); updateIncidents(); updateDrawBar(); draw(); drawChart();
   }
 
   // ---- alert log -----------------------------------------------------------
@@ -334,15 +413,33 @@
     ctx.beginPath(); ctx.rect(ox, oy, mw, mh); ctx.clip();
 
     if (snap) {
-      for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
-      for (const s of snap.spoofers || []) drawSpooferZone(s, X, Y, scale);
+      drawRfMap(X, Y, scale);
+      if (!hideTruth) {
+        const dim = snap.mode === "triangulate_map" ? 0.42 : 1.0;
+        ctx.save(); ctx.globalAlpha = dim;
+        for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
+        for (const s of snap.spoofers || []) drawSpooferZone(s, X, Y, scale);
+        ctx.restore();
+      }
+      for (const em of snap.emitter_estimates || []) drawEmitterEstimate(em, X, Y, scale);
       for (const inc of openIncidents()) drawAvoidZone(inc, X, Y, scale);
       for (const v of snap.drones) drawRoute(v, X, Y);
-      for (const v of snap.drones) drawDrone(v, X, Y);
+      if (hoveredOption) drawOptionPreview(hoveredOption, X, Y);
+      if (spawningSwarm) drawSwarmDraft(X, Y);
+      for (const v of snap.drones) drawDrone(v, X, Y, scale);
       for (const inc of openIncidents()) drawHoldMarker(inc, X, Y);
+      if (!hideTruth) {
+        const dim = snap.mode === "triangulate_map" ? 0.55 : 1.0;
+        ctx.save(); ctx.globalAlpha = dim;
+        for (const j of snap.jammers) drawJammerMarker(j, X, Y);
+        for (const s of snap.spoofers || []) drawSpooferMarker(s, X, Y);
+        ctx.restore();
+      }
+      const ems = snap.emitter_estimates || [];
+      for (const em of ems) drawEmitterCrosshair(em, X, Y);
+      const placedEmitterLabels = [];
+      for (const em of ems) drawEmitterLabel(em, X, Y, placedEmitterLabels);
       if (drawing) drawDraft(X, Y);
-      for (const j of snap.jammers) drawJammerMarker(j, X, Y);
-      for (const s of snap.spoofers || []) drawSpooferMarker(s, X, Y);
     } else {
       ctx.fillStyle = css.muted; ctx.font = "13px " + css.font; ctx.textAlign = "center";
       ctx.fillText("Waiting for data", ox + mw / 2, oy + mh / 2);
@@ -436,8 +533,10 @@
     ctx.stroke(); ctx.setLineDash([]);
     // remaining legs: drone -> target, then the rest
     if (ti != null && ti < wps.length) {
+      const rx = (hideTruth && v.telemetry) ? v.telemetry.x : v.state.x;
+      const ry = (hideTruth && v.telemetry) ? v.telemetry.y : v.state.y;
       ctx.strokeStyle = css.accent; ctx.lineWidth = sel ? 2.5 : 1.5;
-      ctx.beginPath(); ctx.moveTo(X(v.state.x), Y(v.state.y));
+      ctx.beginPath(); ctx.moveTo(X(rx), Y(ry));
       for (let i = ti; i < wps.length; i++) ctx.lineTo(X(wps[i][0]), Y(wps[i][1]));
       ctx.stroke();
     } else if (ti == null && wps.length > 1) {
@@ -452,11 +551,205 @@
     ctx.globalAlpha = 1;
   }
 
-  function drawDrone(v, X, Y) {
+  function drawRfMap(X, Y, scale) {
+    const cells = (snap && snap.rf_map) || [];
+    if (!cells.length) return;
+    const cs = (snap.rf_cell_size_m || 150) * scale;
+    const half = cs / 2;
+    ctx.save();
+    for (const c of cells) {
+      if (c.status === "clean") ctx.fillStyle = "rgba(21, 128, 61, 0.13)";
+      else if (c.status === "degraded") {
+        const a = Math.min(0.55, 0.18 + (c.mean_cn0_drop_db || 0) / 24);
+        ctx.fillStyle = "rgba(217, 119, 6, " + a.toFixed(2) + ")";
+      } else if (c.status === "denied") ctx.fillStyle = "rgba(220, 38, 38, 0.34)";
+      else ctx.fillStyle = "rgba(124, 58, 237, 0.30)";
+      ctx.fillRect(X(c.x) - half, Y(c.y) - half, cs, cs);
+    }
+    ctx.restore();
+  }
+
+  function roundRectPath(c, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    c.beginPath();
+    c.moveTo(x + rad, y);
+    c.arcTo(x + w, y, x + w, y + h, rad);
+    c.arcTo(x + w, y + h, x, y + h, rad);
+    c.arcTo(x, y + h, x, y, rad);
+    c.arcTo(x, y, x + w, y, rad);
+    c.closePath();
+  }
+
+  function drawEmitterEstimate(em, X, Y, scale) {
+    const cx = X(em.x), cy = Y(em.y);
+    const col = em.status === "confirmed" ? css.ok : css.ml;
+    ctx.save();
+    // faint bearing lines from contributing drones' reported positions
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.globalAlpha = 0.25; ctx.setLineDash([4, 4]);
+    for (const did of em.contributing_drones || []) {
+      const dv = droneById(did);
+      if (!dv) continue;
+      const p = dronePos(dv);
+      ctx.beginPath(); ctx.moveTo(X(p[0]), Y(p[1])); ctx.lineTo(cx, cy); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // estimated degrade & deny rings
+    ctx.strokeStyle = css.degrade; ctx.lineWidth = 1.25; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.arc(cx, cy, em.estimated_degrade_radius_m * scale, 0, 2 * Math.PI); ctx.stroke();
+    ctx.strokeStyle = css.deny; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(cx, cy, em.estimated_deny_radius_m * scale, 0, 2 * Math.PI); ctx.stroke();
+    // 95% uncertainty ellipse (canvas y is inverted -> negate angle)
+    ctx.strokeStyle = col; ctx.fillStyle = css["ml-fill"]; ctx.lineWidth = 2; ctx.setLineDash([7, 4]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(4, em.ellipse_major_m * scale), Math.max(4, em.ellipse_minor_m * scale),
+      -(em.ellipse_angle_rad || 0), 0, 2 * Math.PI);
+    ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawEmitterCrosshair(em, X, Y) {
+    const cx = X(em.x), cy = Y(em.y);
+    const col = em.status === "confirmed" ? css.ok : css.ml;
+    ctx.save();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy); ctx.lineTo(cx + 9, cy);
+    ctx.moveTo(cx, cy - 9); ctx.lineTo(cx, cy + 9);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, 2 * Math.PI); ctx.stroke();
+    ctx.restore();
+  }
+
+  function boxesOverlap(a, b, gap) {
+    return a.x < b.x + b.w + gap && a.x + a.w + gap > b.x &&
+      a.y < b.y + b.h + gap && a.y + a.h + gap > b.y;
+  }
+
+  function drawEmitterLabel(em, X, Y, placed) {
+    const cx = X(em.x), cy = Y(em.y);
+    const col = em.status === "confirmed" ? css.ok : css.ml;
+    ctx.save();
+    // label with semi-transparent map-bg backdrop pill for legibility over routes/labels
+    const confPct = Math.round((em.confidence || 0) * 100);
+    const tag = em.emitter_id + (em.status === "confirmed"
+      ? " CONFIRMED"
+      : " (" + confPct + "% · ±" + Math.round(em.uncertainty_radius_m || 0) + "m)");
+    ctx.font = "700 11px " + css.font;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const padX = 6, pillH = 17, gap = 3;
+    const pillW = ctx.measureText(tag).width + padX * 2;
+    const clampBox = (x, y) => {
+      let rx = x, ry = y;
+      if (view) {
+        rx = Math.max(view.ox + 4, Math.min(rx, view.ox + view.mw - pillW - 4));
+        ry = Math.max(view.oy + 4, Math.min(ry, view.oy + view.mh - pillH - 4));
+      }
+      return { x: rx, y: ry, w: pillW, h: pillH };
+    };
+    const rightX = cx + 11, leftX = cx - 11 - pillW;
+    const topY = cy - 14 - pillH / 2, botY = cy + 14 - pillH / 2;
+    const preferLeft = view && rightX + pillW > view.ox + view.mw - 4;
+    const preferBot = view && topY < view.oy + 4;
+    const xOrder = preferLeft ? [leftX, rightX] : [rightX, leftX];
+    const yOrder = preferBot ? [botY, topY] : [topY, botY];
+    const cands = [];
+    for (const y0 of yOrder) for (const x0 of xOrder) cands.push([x0, y0]);
+    const stepY = pillH + gap + 1;
+    for (let k = 1; k <= 4; k++) {
+      for (const x0 of xOrder) {
+        cands.push([x0, topY - k * stepY]);
+        cands.push([x0, botY + k * stepY]);
+      }
+    }
+    let chosen = clampBox(cands[0][0], cands[0][1]);
+    for (const [x0, y0] of cands) {
+      const box = clampBox(x0, y0);
+      if (!placed.some((p) => boxesOverlap(box, p, gap))) {
+        chosen = box;
+        break;
+      }
+    }
+    placed.push(chosen);
+    const rx = chosen.x, ry = chosen.y, ly = ry + pillH / 2;
+    // draw subtle leader tick if label had to move away from its crosshair to avoid overlap
+    const nearX = Math.max(rx, Math.min(cx, rx + pillW));
+    const nearY = Math.max(ry, Math.min(cy, ry + pillH));
+    if (Math.hypot(nearX - cx, nearY - cy) > 16) {
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(nearX, nearY);
+      ctx.stroke();
+    }
+    roundRectPath(ctx, rx, ry, pillW, pillH, pillH / 2);
+    ctx.fillStyle = css["map-bg"];
+    ctx.globalAlpha = 0.86;
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = col;
+    ctx.fillText(tag, rx + padX, ly + 0.5);
+    ctx.restore();
+  }
+
+  function drawOptionPreview(opt, X, Y) {
+    if (!opt) return;
+    const per = opt.per_drone_waypoints || {};
+    const ids = (opt.drone_ids && opt.drone_ids.length) ? opt.drone_ids : (snap ? snap.drones.map((d) => d.state.drone_id) : []);
+    const col = opt.kind === "RETARGET_EMITTER" ? css.crit
+      : opt.kind === "PROCEED_ML_NAV" ? css.ml
+      : opt.kind === "FALLBACK" ? css.ok
+      : css.accent;
+    ctx.save();
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2.5; ctx.setLineDash([8, 5]);
+    for (const did of ids) {
+      const dv = droneById(did);
+      if (!dv) continue;
+      let wps = per[did] || opt.waypoints;
+      if (!wps && opt.kind === "PROCEED_ML_NAV" && dv.waypoints && dv.waypoints.length) {
+        const ti = dv.target_index != null ? dv.target_index : 0;
+        wps = dv.waypoints.slice(ti);
+      }
+      if (!wps || !wps.length) continue;
+      const p0 = dronePos(dv);
+      ctx.beginPath(); ctx.moveTo(X(p0[0]), Y(p0[1]));
+      for (const [wx, wy] of wps) ctx.lineTo(X(wx), Y(wy));
+      ctx.stroke();
+      const last = wps[wps.length - 1];
+      ctx.beginPath(); ctx.arc(X(last[0]), Y(last[1]), 4.5, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawSwarmDraft(X, Y) {
+    if (!spawningSwarm || !spawningSwarm.origin) return;
+    const [ox, oy] = spawningSwarm.origin;
+    ctx.save();
+    ctx.fillStyle = css.accent; ctx.strokeStyle = css.accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(ox), Y(oy), 6, 0, 2 * Math.PI); ctx.fill();
+    if (spawningSwarm.cursor) {
+      const [cx, cy] = spawningSwarm.cursor;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(X(ox), Y(oy)); ctx.lineTo(X(cx), Y(cy)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  function drawDrone(v, X, Y, scale) {
     const id = v.state.drone_id, sel = selected === id;
-    const col = statusColor(droneStatus(v));
+    const navMode = v.state.nav_mode || (v.telemetry && v.telemetry.nav_mode) || "GNSS";
+    const col = navMode === "ML_NAV" ? css.ml : statusColor(droneStatus(v));
     const tr = trails[id] || [];
-    if (tr.length > 1) {
+    if (tr.length > 1 && !hideTruth) {
       ctx.strokeStyle = col; ctx.lineWidth = 1.5;
       for (let i = 1; i < tr.length; i++) {
         ctx.globalAlpha = 0.15 + 0.6 * (i / tr.length);
@@ -465,9 +758,11 @@
       }
       ctx.globalAlpha = 1;
     }
-    const px = X(v.state.x), py = Y(v.state.y);
     const t = v.telemetry;
-    if (t) {
+    const drawX = (hideTruth && t) ? t.x : v.state.x;
+    const drawY = (hideTruth && t) ? t.y : v.state.y;
+    const px = X(drawX), py = Y(drawY);
+    if (t && !hideTruth) {
       const ex = X(t.x), ey = Y(t.y);
       const err = Math.hypot(t.x - v.state.x, t.y - v.state.y);
       if (err > 5) {
@@ -478,11 +773,20 @@
       ctx.strokeStyle = col; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ex, ey, 6, 0, 2 * Math.PI); ctx.stroke();
     }
+    if (navMode === "ML_NAV") {
+      ctx.strokeStyle = css.ml; ctx.fillStyle = css["ml-fill"]; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 13, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      if (t && t.ml_drift_est_m > 1.5 && scale) {
+        ctx.strokeStyle = css.ml; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.arc(px, py, Math.max(15, t.ml_drift_est_m * scale), 0, 2 * Math.PI); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 280);
-    if (openIncFor(id)) { // held drone: pulsing dashed outer ring
+    if (openIncFor(id) || (snap && snap.mode === "triangulate_map" && v.state.mode === "HOLD")) {
       ctx.strokeStyle = css.crit; ctx.lineWidth = 2.5; ctx.globalAlpha = 0.45 + 0.55 * pulse;
       ctx.setLineDash([5, 4]);
-      ctx.beginPath(); ctx.arc(px, py, 27 + 3 * pulse, 0, 2 * Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.arc(px, py, 22 + 3 * pulse, 0, 2 * Math.PI); ctx.stroke();
       ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
     if (isAwaiting(v)) {
@@ -509,7 +813,7 @@
     ctx.restore();
     ctx.fillStyle = css.text; ctx.font = (sel ? "700 " : "600 ") + "11px " + css.font;
     ctx.textAlign = "left";
-    ctx.fillText(id, px + 12, py - 10);
+    ctx.fillText(id + (navMode === "ML_NAV" ? " [ML]" : ""), px + 12, py - 10);
   }
 
 
@@ -748,7 +1052,7 @@
 
   // -- draw mode state
   function startAdd() {
-    if (drawing) return;
+    if (drawing || spawningSwarm) return;
     adding = true; pendingDraw = null;
     setDrawError("");
     canvas.style.cursor = "crosshair";
@@ -756,8 +1060,39 @@
   }
   function stopAdd() {
     adding = false;
-    if (!drawing) canvas.style.cursor = "";
+    if (!drawing && !spawningSwarm) canvas.style.cursor = "";
     refreshSelection();
+  }
+  function startSpawnSwarm() {
+    if (drawing || adding) return;
+    spawningSwarm = { origin: null, cursor: null, busy: false };
+    setDrawError("");
+    canvas.style.cursor = "crosshair";
+    refreshSelection();
+  }
+  function stopSpawnSwarm() {
+    spawningSwarm = null;
+    if (!drawing && !adding) canvas.style.cursor = "";
+    setDrawError("");
+    refreshSelection();
+  }
+  async function clickSpawnSwarm(p) {
+    if (!spawningSwarm || spawningSwarm.busy) return;
+    if (!spawningSwarm.origin) {
+      spawningSwarm.origin = [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+      updateDrawBar(); draw();
+      return;
+    }
+    spawningSwarm.busy = true; updateDrawBar();
+    const res = await postJson("/api/swarms", {
+      origin: spawningSwarm.origin,
+      target: [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10],
+      count: Number($("swarm-count").value) || 6,
+      formation: $("swarm-formation").value || "wedge",
+      spacing_m: Number($("swarm-spacing").value) || 260,
+    });
+    if (res.ok) stopSpawnSwarm();
+    else { spawningSwarm.busy = false; setDrawError(res.error); updateDrawBar(); }
   }
   async function placeDrone(p) {
     if (addBusy) return;
@@ -776,6 +1111,7 @@
     const v = droneById(id);
     if (!v || isGone(v)) return;
     adding = false;
+    spawningSwarm = null;
     selected = id;
     drawing = { id, pts: [], cursor: null, busy: false };
     setDrawError("");
@@ -836,6 +1172,12 @@
   // Draw mode owns every map click. (The map currently has no other click behaviour; any future
   // one must be gated on `!drawing` here.)
   canvas.addEventListener("click", (e) => {
+    if (spawningSwarm) {
+      e.preventDefault();
+      const p = mapPoint(e);
+      if (p) clickSpawnSwarm(p);
+      return;
+    }
     if (adding) {
       e.preventDefault();
       const p = mapPoint(e);
@@ -851,11 +1193,16 @@
   });
   canvas.addEventListener("dblclick", (e) => { if (drawing) { e.preventDefault(); sendRoute(); } });
   canvas.addEventListener("mousemove", (e) => {
+    if (spawningSwarm) { spawningSwarm.cursor = mapPoint(e); draw(); return; }
     if (!drawing) return;
     drawing.cursor = mapPoint(e); draw();
   });
-  canvas.addEventListener("mouseleave", () => { if (drawing) { drawing.cursor = null; draw(); } });
+  canvas.addEventListener("mouseleave", () => {
+    if (spawningSwarm) { spawningSwarm.cursor = null; draw(); }
+    if (drawing) { drawing.cursor = null; draw(); }
+  });
   document.addEventListener("keydown", (e) => {
+    if (spawningSwarm && e.key === "Escape") { e.preventDefault(); stopSpawnSwarm(); return; }
     if (adding && e.key === "Escape") { e.preventDefault(); stopAdd(); return; }
     if (!drawing) return;
     const t = e.target, tag = t && t.tagName;
@@ -870,20 +1217,32 @@
   $("btn-draw-cancel").addEventListener("click", stopDraw);
   $("btn-add-drone").addEventListener("click", startAdd);
   $("btn-add-cancel").addEventListener("click", stopAdd);
+  $("btn-add-swarm").addEventListener("click", startSpawnSwarm);
+  $("btn-swarm-cancel").addEventListener("click", stopSpawnSwarm);
 
   function updateDrawBar() {
-    const on = !!drawing;
+    const on = !!drawing, sw = !!spawningSwarm;
     $("btn-draw-undo").hidden = !on; $("btn-draw-send").hidden = !on; $("btn-draw-cancel").hidden = !on;
     const start = $("btn-draw-start");
-    start.hidden = on || adding;
-    $("btn-add-drone").hidden = on || adding;
+    start.hidden = on || adding || sw;
+    $("btn-add-drone").hidden = on || adding || sw;
+    $("btn-add-swarm").hidden = on || adding || sw;
     $("btn-add-cancel").hidden = !adding;
     $("add-speed-wrap").hidden = !adding;
+    $("swarm-opts").hidden = !sw;
+    $("btn-swarm-cancel").hidden = !sw;
     const sv = selected && droneById(selected);
     start.disabled = !sv || isGone(sv);
     start.textContent = sv ? "Draw itinerary: " + selected : "Draw itinerary";
     const hint = $("draw-hint");
-    $("draw-bar").classList.toggle("active", on || adding);
+    $("draw-bar").classList.toggle("active", on || adding || sw);
+    if (sw) {
+      hint.classList.remove("warn");
+      hint.textContent = spawningSwarm.origin
+        ? "Spawning swarm: click the map for the swarm objective target. Esc cancels."
+        : "Spawning swarm: click the map for the swarm start position. Esc cancels.";
+      return;
+    }
     if (adding) {
       hint.classList.remove("warn");
       hint.textContent = "Adding a drone: click the map where it starts, then click its itinerary. Esc cancels.";
@@ -891,7 +1250,7 @@
     }
     if (!on) {
       hint.classList.remove("warn");
-      hint.textContent = snap && !snap.drones.length ? 'No drones yet: click "Add drone", then click the map.' : sv ? "Draw an itinerary for the selected drone." : "Select a drone, then draw an itinerary.";
+      hint.textContent = snap && !snap.drones.length ? 'No drones yet: click "Add drone" or "Spawn swarm".' : sv ? "Draw an itinerary for the selected drone." : "Select a drone, then draw an itinerary.";
       return;
     }
     const n = drawing.pts.length, bad = draftHits().filter(Boolean).length;
@@ -901,6 +1260,181 @@
       (drawing.busy ? ". Sending..." : ". Click to add, Backspace undo, Enter or double-click send, Esc cancel.") +
       (bad ? " Warning: " + bad + (bad === 1 ? " segment crosses" : " segments cross") + " the avoid zone (red)." : "");
     hint.classList.toggle("warn", bad > 0);
+  }
+
+  // -- swarm triangulation & tactical decisions panel
+  const allDecisions = () => (snap && Array.isArray(snap.swarm_decisions) ? snap.swarm_decisions : []);
+  const isDecOpen = (d) => d.status === "mapping" || d.status === "analyzing" || d.status === "awaiting_decision";
+  const openDecisions = () => allDecisions().filter(isDecOpen);
+
+  function updateDecisions() {
+    const panel = $("decisions-panel");
+    const emitters = (snap && snap.emitter_estimates) || [];
+    const decs = allDecisions();
+    const show = (snap && snap.mode === "triangulate_map") || emitters.length > 0 || decs.length > 0;
+    panel.hidden = !show;
+    if (!show) { hoveredOption = null; return; }
+
+    // 1. Update emitter cards independently so 2s triangulation refreshes never tear down decision buttons/hover.
+    const emSig = JSON.stringify(emitters.map((e) => [
+      e.emitter_id, e.kind, e.status, Math.round(e.x), Math.round(e.y),
+      Math.round((e.confidence || 0) * 100), Math.round(e.uncertainty_radius_m),
+      Math.round(e.estimated_deny_radius_m), (e.contributing_drones || []).length,
+      Math.round(e.azimuth_span_deg || 0), e.geometry_quality,
+    ]));
+    if (emSig !== lastEmSig) {
+      lastEmSig = emSig;
+      const emList = $("emitters-list");
+      emList.textContent = "";
+      if (!emitters.length) {
+        emList.appendChild(el("p", "muted small", "Triangulation active — waiting for rim contact readings."));
+      } else {
+        for (const em of emitters) {
+          const card = el("div", "em-card" + (em.status === "confirmed" ? " confirmed" : ""));
+          const head = el("div", "em-head");
+          const pct = Math.round((em.confidence || 0) * 100);
+          head.append(
+            el("strong", null, em.emitter_id + " (" + em.kind + ")"),
+            el("span", "pill " + (em.status === "confirmed" ? "pill-ok" : "pill-ml"),
+              em.status === "confirmed" ? "Confirmed" : pct + "% conf · " + em.geometry_quality),
+          );
+          const bar = el("div", "conf-bar");
+          const fill = el("div", "conf-fill " + (pct >= 70 ? "high" : pct < 45 ? "low" : ""));
+          fill.style.width = pct + "%";
+          bar.appendChild(fill);
+          const info = el("div", "muted small mono",
+            "est (" + Math.round(em.x) + ", " + Math.round(em.y) + ") · ±" + Math.round(em.uncertainty_radius_m) +
+            "m · deny ~" + Math.round(em.estimated_deny_radius_m) + "m · " +
+            (em.contributing_drones || []).length + " drones · " + Math.round(em.azimuth_span_deg || 0) + "°");
+          card.append(head, bar, info);
+          emList.appendChild(card);
+        }
+      }
+    }
+
+    // 2. Update decision cards only when decision content/options actually change (ignore emitter updated_ts).
+    const decSig = JSON.stringify([
+      decs.map((d) => [
+        d.decision_id, d.swarm_id, d.status, (d.affected_drones || []).length,
+        d.summary, d.analysis, d.agent, d.recommended_option_id, d.chosen_option_id,
+        d.options,
+      ]),
+      decErr,
+    ]);
+    if (decSig === lastDecSig) return;
+    lastDecSig = decSig;
+
+    const prevHoveredId = hoveredOption ? hoveredOption.option_id : null;
+    hoveredOption = null;
+    const openBox = $("decisions-open"), closedBox = $("decisions-closed");
+    openBox.textContent = ""; closedBox.textContent = "";
+    const opens = decs.filter(isDecOpen), done = decs.filter((d) => !isDecOpen(d)).slice(-5).reverse();
+    if (prevHoveredId) {
+      for (const dec of opens) {
+        const match = (dec.options || []).find((o) => o.option_id === prevHoveredId);
+        if (match) { hoveredOption = match; break; }
+      }
+    }
+    const decCount = $("decisions-count");
+    decCount.textContent = opens.length ? String(opens.length) : "";
+    decCount.hidden = !opens.length;
+    for (const dec of opens.slice().reverse()) openBox.appendChild(decisionCard(dec));
+    const det = $("decisions-closed-wrap");
+    det.hidden = !done.length;
+    $("decisions-closed-sum").textContent = "Past decisions (" + done.length + ")";
+    for (const dec of done) {
+      const row = el("div", "inc-closed");
+      row.append(
+        el("strong", null, dec.swarm_id),
+        el("span", "muted", " " + fmtTime(dec.opened_ts) + " "),
+        el("span", "pill pill-muted", dec.status + (dec.chosen_option_id ? ": " + dec.chosen_option_id : "")),
+      );
+      if (dec.summary) row.append(el("span", "muted inc-closed-sum", " " + dec.summary));
+      closedBox.appendChild(row);
+    }
+  }
+
+  function decisionCard(dec) {
+    const card = el("div", "dec-card");
+    const head = el("div", "inc-head");
+    const stPill = dec.status === "awaiting_decision" ? "pill-ok" : "pill-warn";
+    const stText = dec.status === "mapping" ? "collecting readings"
+      : dec.status === "analyzing" ? "Mistral analysing"
+      : "awaiting approval";
+    head.append(
+      el("strong", null, dec.swarm_id),
+      el("span", "muted mono", fmtTime(dec.opened_ts) + " · " + (dec.affected_drones || []).length + " halted"),
+      el("span", "pill " + stPill, stText),
+    );
+    card.appendChild(head);
+    if (dec.summary) card.appendChild(el("p", "inc-summary", dec.summary));
+    if (dec.analysis) card.appendChild(el("p", "inc-expl", dec.analysis));
+    if (dec.agent) card.appendChild(el("p", "muted small", "advisor: " + dec.agent));
+
+    if ((dec.options || []).length) {
+      const list = el("div", "opt-list");
+      for (const opt of dec.options) {
+        const isRec = opt.option_id === dec.recommended_option_id;
+        const oc = el("div", "opt-card" + (isRec ? " rec" : ""));
+        oc.addEventListener("mouseenter", () => { hoveredOption = opt; draw(); });
+        oc.addEventListener("mouseleave", () => { if (hoveredOption === opt) { hoveredOption = null; draw(); } });
+        const ohead = el("div", "opt-head");
+        const meta = el("div", "opt-meta");
+        meta.append(el("strong", null, opt.label));
+        if (isRec) meta.append(el("span", "pill pill-ml", "Recommended"));
+        const riskCls = opt.risk === "low" ? "pill-ok" : opt.risk === "high" ? "pill-critical" : "pill-warn";
+        ohead.append(meta, el("span", "pill " + riskCls, opt.risk + " risk"));
+        oc.appendChild(ohead);
+        if (opt.rationale) oc.appendChild(el("p", "opt-rat", opt.rationale));
+        const foot = el("div", "opt-foot");
+        foot.appendChild(el("span", "muted small", opt.confidence_note || opt.kind));
+        const btn = el("button", isRec ? "primary" : "", "Approve & Execute");
+        btn.type = "button";
+        btn.addEventListener("click", () => executeDecisionOption(dec, opt, btn));
+        foot.appendChild(btn);
+        oc.appendChild(foot);
+        list.appendChild(oc);
+      }
+      card.appendChild(list);
+    }
+
+    const acts = el("div", "inc-actions");
+    const mk = (label, cls, fn) => {
+      const b = el("button", cls, label); b.type = "button";
+      b.addEventListener("click", () => fn(b));
+      return b;
+    };
+    acts.append(
+      mk("Re-analyze with Updated Fix", "", (b) => reanalyzeDecision(dec, b)),
+      mk("Dismiss & resume", "secondary", (b) => dismissDecision(dec, true, b)),
+    );
+    card.appendChild(acts);
+    if (decErr[dec.decision_id]) card.appendChild(el("p", "inline-error", decErr[dec.decision_id]));
+    return card;
+  }
+
+  async function executeDecisionOption(dec, opt, btn) {
+    btn.disabled = true;
+    const res = await postJson("/api/decisions/" + encodeURIComponent(dec.decision_id) + "/execute",
+      { option_id: opt.option_id });
+    btn.disabled = false;
+    hoveredOption = null;
+    if (res.ok) delete decErr[dec.decision_id]; else decErr[dec.decision_id] = res.error;
+    lastDecSig = ""; updateDecisions(); draw();
+  }
+  async function reanalyzeDecision(dec, btn) {
+    btn.disabled = true;
+    const res = await postJson("/api/decisions/" + encodeURIComponent(dec.decision_id) + "/reanalyze", {});
+    btn.disabled = false;
+    if (res.ok) delete decErr[dec.decision_id]; else decErr[dec.decision_id] = res.error;
+    lastDecSig = ""; updateDecisions();
+  }
+  async function dismissDecision(dec, resume, btn) {
+    btn.disabled = true;
+    const res = await postJson("/api/decisions/" + encodeURIComponent(dec.decision_id) + "/dismiss", { resume });
+    btn.disabled = false;
+    if (res.ok) delete decErr[dec.decision_id]; else decErr[dec.decision_id] = res.error;
+    lastDecSig = ""; updateDecisions();
   }
 
   // -- incidents panel
@@ -915,7 +1449,9 @@
     const open = $("incidents-open"), closed = $("incidents-closed");
     open.textContent = ""; closed.textContent = "";
     const opens = all.filter(isOpen), done = all.filter((i) => !isOpen(i)).slice(-5).reverse();
-    $("incidents-count").textContent = opens.length ? String(opens.length) : "";
+    const incCount = $("incidents-count");
+    incCount.textContent = opens.length ? String(opens.length) : "";
+    incCount.hidden = !opens.length;
     if (!opens.length && all.length) open.appendChild(el("p", "muted small", "No open incidents."));
     for (const inc of opens.slice().reverse()) open.appendChild(incidentCard(inc));
     const det = $("incidents-closed-wrap");
@@ -982,10 +1518,12 @@
 
   function updateBanner() {
     const b = $("banner");
-    const inc = openIncidents().length, aw = snap ? snap.drones.filter(isAwaiting).length : 0;
-    b.hidden = !inc && !aw;
+    const inc = openIncidents().length, dec = openDecisions().length;
+    const aw = snap ? snap.drones.filter(isAwaiting).length : 0;
+    b.hidden = !inc && !dec && !aw;
     if (b.hidden) return;
     const parts = [];
+    if (dec) parts.push(dec + (dec === 1 ? " swarm tactical decision pending" : " swarm tactical decisions pending"));
     if (inc) parts.push(inc + (inc === 1 ? " open incident" : " open incidents"));
     if (aw) parts.push(aw + (aw === 1 ? " drone awaiting an itinerary" : " drones awaiting an itinerary"));
     b.textContent = parts.join(" · ");
@@ -993,7 +1531,7 @@
 
   // pulsing rings need redraws between snapshots
   setInterval(() => {
-    if (snap && (drawing || openIncidents().length || snap.drones.some(isAwaiting))) draw();
+    if (snap && (drawing || spawningSwarm || openIncidents().length || openDecisions().length || snap.drones.some(isAwaiting))) draw();
   }, 120);
 
   // ---- controls ---------------------------------------------------------
@@ -1006,6 +1544,8 @@
   $("btn-step").addEventListener("click", () => post({ action: "step" }));
   $("btn-reset").addEventListener("click", () => post({ action: "reset" }));
   $("speed").addEventListener("change", (e) => post({ speed: Number(e.target.value) }));
+  $("op-mode").addEventListener("change", (e) => postJson("/api/mode", { mode: e.target.value }));
+  $("chk-hide-truth").addEventListener("change", (e) => { hideTruth = !!e.target.checked; updateFleet(); draw(); });
 
   // ---- websocket ----------------------------------------------------------
   function connect() {

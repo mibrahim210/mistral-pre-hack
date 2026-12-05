@@ -16,11 +16,17 @@ from sim_core import (
     InProcessBus,
     Interference,
     JammerConfig,
+    NavMode,
+    OperatorMode,
     Scenario,
     SimClock,
     SpooferConfig,
+    SwarmConfig,
+    SwarmDecision,
     Topics,
     WorldSnapshot,
+    expand_swarm,
+    expand_swarms,
     load_scenario,
 )
 from telemetry_store import TelemetryStore, make_store
@@ -52,13 +58,16 @@ class Simulation:
             from detector import Detector  # imported late: it pulls in torch
 
             detector = Detector(op.detector)
+        expanded = expand_swarms(scenario)
         self.operator = OperatorStation(
             self.bus,
             store,
             make_run_info(scenario),
             config=op,
             detector=detector,
-            routes={cfg.id: list(cfg.waypoints) for cfg in scenario.drones},
+            routes={cfg.id: list(cfg.waypoints) for cfg in expanded},
+            world_width_m=scenario.world.width_m,
+            world_height_m=scenario.world.height_m,
         )
         self.jammer = JammerSim(
             list(scenario.jammers),
@@ -70,8 +79,10 @@ class Simulation:
         self.gnss = GnssSim(scenario.gnss, self.bus, source, seed=scenario.seed)
         self.drones: dict[str, Drone] = {}
         self._drone_configs: dict[str, DroneConfig] = {}
-        for i, cfg in enumerate(scenario.drones):
-            self.add_drone(cfg, seed=scenario.seed + i)
+        self._next_seed = scenario.seed
+        for cfg in expanded:
+            self.add_drone(cfg, seed=self._next_seed)
+            self._next_seed += 1
 
     @classmethod
     def from_file(cls, path: str | Path) -> Simulation:
@@ -117,6 +128,61 @@ class Simulation:
 
     def send_command(self, drone_id: str, action: str) -> None:
         self.operator.send(drone_id, action, self.clock.now)
+
+    def set_nav_mode(self, drone_id: str, nav_mode: NavMode) -> None:
+        """Switch a single drone between GNSS and ML_NAV. KeyError for unknown drone."""
+        if drone_id not in self.drones:
+            raise KeyError(drone_id)
+        self.operator.set_nav_mode(drone_id, nav_mode, self.clock.now)
+
+    def add_swarm(self, config: SwarmConfig) -> list[str]:
+        """Spawn a formation swarm into the running simulation. Returns added drone IDs."""
+        default_edge = (
+            self.operator.mode == "triangulate_map" or self.operator.config.immediate_edge_stop
+        )
+        members = expand_swarm(config, self.scenario.world, default_edge_stop=default_edge)
+        for cfg in members:
+            if cfg.id in self.drones:
+                raise ValueError(f"drone id already used: {cfg.id}")
+        added: list[str] = []
+        for cfg in members:
+            self.add_drone(cfg, seed=self._next_seed)
+            self._next_seed += 1
+            added.append(cfg.id)
+        return added
+
+    def send_swarm_command(
+        self, swarm_id: str, action: str, nav_mode: NavMode | None = None
+    ) -> list[str]:
+        """Send a command to every drone belonging to ``swarm_id``."""
+        members = [did for did, d in self.drones.items() if d.swarm_id == swarm_id]
+        if not members:
+            raise KeyError(swarm_id)
+        if action == "SET_NAV_MODE":
+            if nav_mode is None:
+                raise ValueError("SET_NAV_MODE requires nav_mode")
+            for did in members:
+                self.operator.set_nav_mode(did, nav_mode, self.clock.now)
+        else:
+            for did in members:
+                self.operator.send(did, action, self.clock.now)
+        return members
+
+    def set_mode(self, mode: OperatorMode) -> None:
+        """Switch between ``standard`` and ``triangulate_map`` mode live."""
+        self.operator.set_mode(mode, self.clock.now)
+        edge_on = mode == "triangulate_map"
+        for d in self.drones.values():
+            d.set_edge_stop(edge_on)
+
+    def execute_decision(self, decision_id: str, option_id: str) -> SwarmDecision:
+        return self.operator.execute_swarm_option(decision_id, option_id, self.clock.now)
+
+    def reanalyze_decision(self, decision_id: str) -> SwarmDecision:
+        return self.operator.reanalyze_swarm_decision(decision_id, self.clock.now)
+
+    def dismiss_decision(self, decision_id: str, resume: bool = True) -> SwarmDecision:
+        return self.operator.dismiss_swarm_decision(decision_id, self.clock.now, resume=resume)
 
     def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None:
         """Give a drone a new itinerary through the operator. KeyError for an unknown drone,
@@ -168,9 +234,13 @@ class Simulation:
         ts = self.clock.now
         views = [
             DroneView(
-                # the mode as it is now: a command taken while paused shows without a tick
+                # the mode/nav_mode as they are now: a command taken while paused shows at once
                 state=self._states[drone_id].model_copy(
-                    update={"mode": self.drones[drone_id].mode}
+                    update={
+                        "mode": self.drones[drone_id].mode,
+                        "nav_mode": self.drones[drone_id].nav_mode,
+                        "swarm_id": self.drones[drone_id].swarm_id,
+                    }
                 ),
                 telemetry=self.operator.latest.get(drone_id),
                 interference=self._interference.get(drone_id),
@@ -182,6 +252,7 @@ class Simulation:
             for drone_id in self.drones
             if drone_id in self._states
         ]
+        tri_mode = self.operator.mode == "triangulate_map"
         return WorldSnapshot(
             ts=ts,
             width_m=self.scenario.world.width_m,
@@ -192,4 +263,9 @@ class Simulation:
             alerts=list(self.operator.alerts),
             incidents=self.operator.incident_list(),
             store=self.operator.store.kind,
+            mode=self.operator.mode,
+            emitter_estimates=list(self.operator.emitter_estimates) if tri_mode else [],
+            rf_map=list(self.operator.rf_map) if tri_mode else [],
+            rf_cell_size_m=self.operator.config.rf_cell_size_m,
+            swarm_decisions=self.operator.swarm_decision_list() if tri_mode else [],
         )

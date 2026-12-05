@@ -15,8 +15,9 @@ from sim_core import (
     GnssEpoch,
     Telemetry,
     Topics,
+    physics,
 )
-from sim_core.messages import FlightMode
+from sim_core.messages import FlightMode, NavMode
 
 LANDING_DURATION_S = 10.0
 
@@ -42,10 +43,21 @@ class Drone:
         self._cfg = config
         self._bus = bus
         self._id = config.id
+        self._swarm_id = config.swarm_id
         self._waypoints = [(float(x), float(y)) for x, y in config.waypoints]
         self._loop = config.loop
         self._rerouted = False
         self._speed = max(0.0, float(config.speed_mps))
+        self._nav_mode: NavMode = "GNSS"
+        self._ml_rng = random.Random(seed + 10007)
+        self._ml_drift_var = 0.0
+        self._ml_drift_est_m = 0.0
+        self._edge_stop_enabled = bool(config.stop_on_zone_edge)
+        self._clean_cn0_samples: list[float] = []
+        self._cn0_baseline = physics.NOMINAL_CN0_DBHZ
+        self._edge_streak = 0
+        self._edge_cleared = False
+        self._edge_clean_streak = 0
 
         angle = random.Random(seed).uniform(0.0, 2.0 * math.pi)
         self._wind = (config.wind_mps * math.cos(angle), config.wind_mps * math.sin(angle))
@@ -62,7 +74,14 @@ class Drone:
         self._cmd_speed = 0.0
         self._heading = self._bearing_to_target()
         self._state = DroneState(
-            ts=0.0, drone_id=self._id, x=x0, y=y0, heading_rad=self._heading, mode=self._mode
+            ts=0.0,
+            drone_id=self._id,
+            x=x0,
+            y=y0,
+            heading_rad=self._heading,
+            mode=self._mode,
+            nav_mode=self._nav_mode,
+            swarm_id=self._swarm_id,
         )
 
         bus.subscribe(Topics.gnss(self._id), self._on_gnss)
@@ -88,6 +107,26 @@ class Drone:
         return self._mode
 
     @property
+    def nav_mode(self) -> NavMode:
+        return self._nav_mode
+
+    @property
+    def swarm_id(self) -> str | None:
+        return self._swarm_id
+
+    @property
+    def ml_drift_est_m(self) -> float:
+        return self._ml_drift_est_m
+
+    def set_edge_stop(self, enabled: bool) -> None:
+        """Enable or disable onboard immediate zone-edge stopping."""
+        self._edge_stop_enabled = bool(enabled)
+        if not enabled:
+            self._edge_streak = 0
+            self._edge_cleared = False
+            self._edge_clean_streak = 0
+
+    @property
     def waypoints(self) -> list[tuple[float, float]]:
         """The current route (the configured one until rerouted)."""
         return list(self._waypoints)
@@ -109,9 +148,64 @@ class Drone:
         if not isinstance(message, GnssEpoch):
             return
         self._epoch = message
-        if message.fix_valid and message.x is not None and message.y is not None:
-            self._est[0] = message.x
-            self._est[1] = message.y
+        if self._nav_mode == "GNSS":
+            if message.fix_valid and message.x is not None and message.y is not None:
+                self._est[0] = message.x
+                self._est[1] = message.y
+                self._ml_drift_var = 0.0
+                self._ml_drift_est_m = 0.0
+            if self._edge_stop_enabled and self._mode == "MISSION":
+                self._check_zone_edge(message)
+
+    def _check_zone_edge(self, epoch: GnssEpoch) -> None:
+        vals = [s.cn0_dbhz for s in epoch.sats if s.tracked and s.cn0_dbhz is not None]
+        avg_cn0 = statistics.fmean(vals) if vals else None
+        cn0_std = statistics.pstdev(vals) if vals else None
+        if (
+            epoch.fix_valid
+            and avg_cn0 is not None
+            and len(vals) >= 8
+            and len(self._clean_cn0_samples) < 12
+            and physics.NOMINAL_CN0_DBHZ - 3.0 <= avg_cn0 <= physics.NOMINAL_CN0_DBHZ + 2.5
+        ):
+            self._clean_cn0_samples.append(avg_cn0)
+            self._cn0_baseline = statistics.median(self._clean_cn0_samples)
+
+        drop_thresh = self._cfg.edge_drop_db
+        degraded = (
+            (not epoch.fix_valid)
+            or (avg_cn0 is None)
+            or (avg_cn0 < self._cn0_baseline - drop_thresh)
+        )
+        spoofed = (
+            epoch.fix_valid
+            and avg_cn0 is not None
+            and cn0_std is not None
+            and cn0_std < 0.65
+            and avg_cn0 > self._cn0_baseline + 1.5
+        )
+        anomalous = degraded or spoofed
+        if self._edge_cleared:
+            if (
+                not anomalous
+                and avg_cn0 is not None
+                and avg_cn0 >= self._cn0_baseline - drop_thresh * 0.5
+            ):
+                self._edge_clean_streak += 1
+                if self._edge_clean_streak >= 3:
+                    self._edge_cleared = False
+                    self._edge_clean_streak = 0
+            else:
+                self._edge_clean_streak = 0
+            return
+
+        if anomalous:
+            self._edge_streak += 1
+            if self._edge_streak >= 2:
+                self._mode = "HOLD"
+                self._edge_streak = 0
+        else:
+            self._edge_streak = 0
 
     def _on_command(self, _topic: str, message: BaseModel) -> None:
         if not isinstance(message, Command):
@@ -122,10 +216,20 @@ class Drone:
         elif message.action == "RESUME":
             if self._mode == "HOLD":
                 self._mode = "MISSION"
+                self._edge_cleared = True
+                self._edge_clean_streak = 0
+                self._edge_streak = 0
         elif message.action == "LAND" and self._mode not in ("LANDING", "LANDED"):
             self._mode = "LANDING"
             self._landing_elapsed = 0.0
+        elif message.action == "SET_NAV_MODE":
+            if message.nav_mode is not None and self._mode not in ("LANDING", "LANDED"):
+                self._nav_mode = message.nav_mode
+                if self._nav_mode == "ML_NAV":
+                    self._edge_streak = 0
         elif message.action == "REROUTE":
+            if message.nav_mode is not None and self._mode not in ("LANDING", "LANDED"):
+                self._nav_mode = message.nav_mode
             self._reroute(message.waypoints or [])
 
     def _reroute(self, waypoints: list[tuple[float, float]]) -> None:
@@ -136,6 +240,9 @@ class Drone:
         self._rerouted = True
         self._target = 0
         self._mode = "MISSION"
+        self._edge_cleared = True
+        self._edge_clean_streak = 0
+        self._edge_streak = 0
         self._heading = self._bearing_to_target()
 
     # ---- simulation -------------------------------------------------------
@@ -163,8 +270,21 @@ class Drone:
                 cmd = self._navigate(dt)
 
         if not frozen:  # ARRIVED / LANDED are terminal: truth is frozen
-            self._true[0] += cmd[0] + self._wind[0] * dt
-            self._true[1] += cmd[1] + self._wind[1] * dt
+            if self._nav_mode == "ML_NAV":
+                # Onboard ML/visual-inertial control rejects wind directly, incurring slow
+                # zero-mean odometry estimation drift instead of wind push.
+                self._true[0] += cmd[0]
+                self._true[1] += cmd[1]
+                if dt > 0.0 and (cmd[0] != 0.0 or cmd[1] != 0.0):
+                    sigma = max(0.0, float(self._cfg.ml_drift_mps)) * math.sqrt(dt)
+                    if sigma > 0.0:
+                        self._est[0] += self._ml_rng.gauss(0.0, sigma)
+                        self._est[1] += self._ml_rng.gauss(0.0, sigma)
+                        self._ml_drift_var += 2.0 * sigma * sigma
+                        self._ml_drift_est_m = math.sqrt(self._ml_drift_var)
+            else:
+                self._true[0] += cmd[0] + self._wind[0] * dt
+                self._true[1] += cmd[1] + self._wind[1] * dt
             if self._mode == "LANDING":
                 self._landing_elapsed += dt
                 if self._landing_elapsed >= LANDING_DURATION_S:
@@ -183,6 +303,8 @@ class Drone:
             heading_rad=self._heading,
             speed_mps=self._cmd_speed,
             mode=self._mode,
+            nav_mode=self._nav_mode,
+            swarm_id=self._swarm_id,
         )
         self._bus.publish(Topics.state(self._id), self._state)
         return self._state
@@ -192,7 +314,12 @@ class Drone:
         tx, ty = self._waypoints[self._target]
         dx, dy = tx - self._est[0], ty - self._est[1]
         dist = math.hypot(dx, dy)
-        step_len = self._speed * dt
+        eff_speed = (
+            self._speed * max(0.1, float(self._cfg.ml_speed_factor))
+            if self._nav_mode == "ML_NAV"
+            else self._speed
+        )
+        step_len = eff_speed * dt
         if dist <= step_len:
             # Within one step: land exactly on the waypoint, no overshoot.
             disp = (dx, dy)
@@ -243,6 +370,9 @@ class Drone:
             sat_count=sat_count,
             sats=list(epoch.sats) if epoch is not None else [],
             target_index=self.target_index,
+            nav_mode=self._nav_mode,
+            swarm_id=self._swarm_id,
+            ml_drift_est_m=round(self._ml_drift_est_m, 2),
         )
         self._bus.publish(Topics.telemetry(self._id), telemetry)
         return telemetry

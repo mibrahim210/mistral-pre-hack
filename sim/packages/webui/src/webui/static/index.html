@@ -15,6 +15,15 @@
     <span id="store" class="pill pill-muted" hidden title="Where the operator keeps telemetry"></span>
   </div>
   <div class="controls">
+    <label class="speed" title="Operator workflow mode">Mode
+      <select id="op-mode" aria-label="Operator mode">
+        <option value="standard">Standard</option>
+        <option value="triangulate_map">Triangulate &amp; Map</option>
+      </select>
+    </label>
+    <label class="toggle" title="Hide ground-truth jammer and spoofer rings to view operator-only map">
+      <input id="chk-hide-truth" type="checkbox"> Operator View (Hide Truth)
+    </label>
     <button id="btn-play" type="button">Play</button>
     <button id="btn-step" type="button">Step</button>
     <button id="btn-reset" type="button">Reset</button>
@@ -37,6 +46,30 @@
         <span class="draw-btns">
           <label id="add-speed-wrap" class="add-speed" hidden>Speed
             <input id="add-speed" type="number" min="1" max="60" step="1" value="15"> m/s</label>
+          <span id="swarm-opts" class="swarm-opts" hidden>
+            <label class="add-speed">N
+              <select id="swarm-count">
+                <option value="4">4</option>
+                <option value="6" selected>6</option>
+                <option value="8">8</option>
+                <option value="10">10</option>
+                <option value="12">12</option>
+              </select>
+            </label>
+            <label class="add-speed">Form
+              <select id="swarm-formation">
+                <option value="wedge" selected>Wedge</option>
+                <option value="line_abreast">Line</option>
+                <option value="diamond">Diamond</option>
+                <option value="ring">Ring</option>
+              </select>
+            </label>
+            <label class="add-speed">Spacing
+              <input id="swarm-spacing" type="number" min="60" max="800" step="20" value="260"> m
+            </label>
+          </span>
+          <button id="btn-add-swarm" type="button">Spawn swarm</button>
+          <button id="btn-swarm-cancel" type="button" hidden>Cancel</button>
           <button id="btn-add-drone" type="button">Add drone</button>
           <button id="btn-add-cancel" type="button" hidden>Cancel</button>
           <button id="btn-draw-start" type="button">Draw itinerary</button>
@@ -56,6 +89,8 @@
         <span><i class="sw sw-alert"></i>Anomaly raised</span>
         <span><i class="sw sw-avoid"></i>Avoid zone</span>
         <span><i class="sw sw-hold"></i>Held drone</span>
+        <span><i class="sw sw-est-em"></i>Triangulated emitter (95% ellipse)</span>
+        <span><i class="sw sw-ml"></i>ML-Nav (non-GPS)</span>
       </div>
     </section>
     <section class="chart-wrap panel" id="chart-panel">
@@ -73,8 +108,19 @@
     </section>
   </div>
   <div class="side">
+    <section class="decisions panel" id="decisions-panel" hidden>
+      <h2>Triangulation &amp; Tactical Decisions <span id="decisions-count" class="pill pill-ml count" hidden></span></h2>
+      <div class="dec-scroll">
+        <div id="emitters-list" class="emitters-list"></div>
+        <div id="decisions-open"></div>
+        <details id="decisions-closed-wrap" hidden>
+          <summary id="decisions-closed-sum">Past decisions</summary>
+          <div id="decisions-closed"></div>
+        </details>
+      </div>
+    </section>
     <section class="incidents panel" id="incidents-panel" hidden>
-      <h2>Incidents <span id="incidents-count" class="pill pill-critical count"></span></h2>
+      <h2>Incidents <span id="incidents-count" class="pill pill-critical count" hidden></span></h2>
       <div class="inc-scroll">
         <div id="incidents-open"></div>
         <details id="incidents-closed-wrap" hidden>
@@ -88,10 +134,10 @@
       <div class="table-scroll">
         <table id="fleet">
           <thead><tr>
-            <th>Drone</th><th>Mode</th><th>Fix</th><th>Alert</th><th class="num">Sats</th>
+            <th>Drone</th><th>Mode</th><th>Nav</th><th>Fix</th><th>Alert</th><th class="num">Sats</th>
             <th class="num">C/N0</th><th class="num">Err (m)</th><th class="num">J/S</th><th></th>
           </tr></thead>
-          <tbody id="fleet-body"><tr><td colspan="9" class="muted">Waiting for data</td></tr></tbody>
+          <tbody id="fleet-body"><tr><td colspan="10" class="muted">Waiting for data</td></tr></tbody>
         </table>
       </div>
     </aside>

@@ -12,7 +12,19 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sim_core import DroneConfig, JammerConfig, Scenario, SpooferConfig, WorldSnapshot
+from sim_core import (
+    DroneConfig,
+    JammerConfig,
+    NavMode,
+    OperatorMode,
+    Scenario,
+    SpooferConfig,
+    SwarmConfig,
+    SwarmDecision,
+    SwarmFormation,
+    WorldSnapshot,
+    expand_swarms,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 MIN_SPEED, MAX_SPEED = 0.25, 50.0
@@ -36,6 +48,15 @@ class SimLike(Protocol):
     def remove_drone(self, drone_id: str) -> None: ...
     def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None: ...
     def dismiss_incident(self, incident_id: str, resume: bool = True) -> None: ...
+    def set_nav_mode(self, drone_id: str, nav_mode: NavMode) -> None: ...
+    def add_swarm(self, config: SwarmConfig) -> list[str]: ...
+    def send_swarm_command(
+        self, swarm_id: str, action: str, nav_mode: NavMode | None = None
+    ) -> list[str]: ...
+    def set_mode(self, mode: OperatorMode) -> None: ...
+    def execute_decision(self, decision_id: str, option_id: str) -> SwarmDecision: ...
+    def reanalyze_decision(self, decision_id: str) -> SwarmDecision: ...
+    def dismiss_decision(self, decision_id: str, resume: bool = True) -> SwarmDecision: ...
 
     # Optional: ``poll() -> bool`` applies work that finished in the background (agent answers);
     # called while paused, and a True result is broadcast.
@@ -48,6 +69,33 @@ class ControlBody(BaseModel):
 
 class CommandBody(BaseModel):
     action: Literal["HOLD", "RESUME", "LAND"]
+
+
+class NavModeBody(BaseModel):
+    nav_mode: NavMode
+
+
+class ModeBody(BaseModel):
+    mode: OperatorMode
+
+
+class SwarmBody(BaseModel):
+    origin: tuple[float, float]
+    target: tuple[float, float]
+    count: int = Field(default=6, ge=2, le=16)
+    formation: SwarmFormation = "wedge"
+    spacing_m: float = Field(default=260.0, gt=20.0, le=1500.0)
+    speed_mps: float = Field(default=15.0, gt=0.0, le=60.0)
+    id: str | None = Field(default=None, min_length=1, max_length=24, pattern=r"^[\w-]+$")
+
+
+class SwarmCommandBody(BaseModel):
+    action: Literal["HOLD", "RESUME", "LAND", "SET_NAV_MODE"]
+    nav_mode: NavMode | None = None
+
+
+class ExecuteDecisionBody(BaseModel):
+    option_id: str = Field(min_length=1)
 
 
 class DroneBody(BaseModel):
@@ -79,8 +127,8 @@ class _Runtime:
             self.playing = self.planned()
 
     def planned(self) -> bool:
-        """True when the scenario has drones and each of them already has somewhere to go."""
-        drones = self.sim.scenario.drones
+        """True when the scenario has drones (or swarms) and each already has somewhere to go."""
+        drones = expand_swarms(self.sim.scenario)
         return bool(drones) and all(len(d.waypoints) > 1 for d in drones)
 
     def close_sim(self) -> None:
@@ -267,6 +315,100 @@ def create_app(
             (i.status for i in rt.latest.incidents if i.incident_id == incident_id), "dismissed"
         )
         return {"incident_id": incident_id, "status": status}
+
+    @app.post("/api/drones/{drone_id}/nav-mode")
+    async def set_nav_mode(drone_id: str, body: NavModeBody) -> dict:
+        try:
+            rt.sim.set_nav_mode(drone_id, body.nav_mode)
+        except KeyError:
+            raise HTTPException(404, f"unknown drone: {drone_id}") from None
+        await _refresh()
+        return {"drone_id": drone_id, "nav_mode": body.nav_mode}
+
+    @app.post("/api/mode")
+    async def set_mode(body: ModeBody) -> dict:
+        rt.sim.set_mode(body.mode)
+        await _refresh()
+        return {"mode": body.mode}
+
+    @app.post("/api/swarms", status_code=201)
+    async def add_swarm(body: SwarmBody) -> dict:
+        world = rt.sim.scenario.world
+        for pt in (body.origin, body.target):
+            if not (0 <= pt[0] <= world.width_m and 0 <= pt[1] <= world.height_m):
+                raise HTTPException(422, "swarm origin and target must be inside the map")
+        snap_drones = rt.sim.snapshot().drones
+        used_swarms = {d.state.swarm_id for d in snap_drones if d.state.swarm_id is not None}
+        used_drones = {d.state.drone_id for d in snap_drones}
+        idx = 1
+        while f"swarm-{idx}" in used_swarms or any(
+            f"s{idx}-{k}" in used_drones for k in range(1, body.count + 1)
+        ):
+            idx += 1
+        swarm_id = body.id or f"swarm-{idx}"
+        if swarm_id in used_swarms:
+            raise HTTPException(409, f"swarm id already used: {swarm_id}")
+        prefix = f"s{idx}" if body.id is None else swarm_id
+        cfg = SwarmConfig(
+            id=swarm_id,
+            prefix=prefix,
+            count=body.count,
+            formation=body.formation,
+            spacing_m=body.spacing_m,
+            speed_mps=body.speed_mps,
+            waypoints=[body.origin, body.target],
+        )
+        try:
+            drone_ids = rt.sim.add_swarm(cfg)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return {"swarm_id": swarm_id, "drone_ids": drone_ids}
+
+    @app.post("/api/swarms/{swarm_id}/command")
+    async def swarm_command(swarm_id: str, body: SwarmCommandBody) -> dict:
+        try:
+            drone_ids = rt.sim.send_swarm_command(swarm_id, body.action, nav_mode=body.nav_mode)
+        except KeyError:
+            raise HTTPException(404, f"unknown swarm: {swarm_id}") from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        await _refresh()
+        return {"swarm_id": swarm_id, "action": body.action, "drone_ids": drone_ids}
+
+    @app.post("/api/decisions/{decision_id}/execute")
+    async def execute_decision(decision_id: str, body: ExecuteDecisionBody) -> dict:
+        try:
+            dec = rt.sim.execute_decision(decision_id, body.option_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return dec.model_dump(mode="json")
+
+    @app.post("/api/decisions/{decision_id}/reanalyze")
+    async def reanalyze_decision(decision_id: str) -> dict:
+        try:
+            dec = rt.sim.reanalyze_decision(decision_id)
+        except KeyError:
+            raise HTTPException(404, f"unknown decision: {decision_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return dec.model_dump(mode="json")
+
+    @app.post("/api/decisions/{decision_id}/dismiss")
+    async def dismiss_decision(decision_id: str, body: DismissBody | None = None) -> dict:
+        resume = True if body is None else body.resume
+        try:
+            dec = rt.sim.dismiss_decision(decision_id, resume=resume)
+        except KeyError:
+            raise HTTPException(404, f"unknown decision: {decision_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return {"decision_id": decision_id, "status": dec.status}
 
     @app.post("/api/jammers", status_code=201)
     async def add_jammer(config: JammerConfig) -> dict:
