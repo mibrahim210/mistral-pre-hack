@@ -86,6 +86,7 @@ def main() -> None:
     sim.close()
     print(
         f"done: {ticks} ticks, {sim.operator.stored} telemetry rows stored in "
-        f"{sim.operator.store.kind}, {sim.operator.alerts_total} alerts",
+        f"{sim.operator.store.kind}, {sim.operator.alerts_total} alerts, "
+        f"{len(sim.operator.incidents)} incidents",
         file=sys.stderr,
     )

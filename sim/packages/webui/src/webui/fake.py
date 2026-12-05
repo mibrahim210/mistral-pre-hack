@@ -2,16 +2,20 @@
 
 Honours the same interface as the real simulation (see ``webui.app.SimLike``) and produces
 plausible snapshots: drones follow their waypoints, signal quality drops near jammers, and the
-estimated position drifts from the truth when there is no fix.
+estimated position drifts from the truth when there is no fix. With ``operator.auto_hold`` a
+drone that raises a fresh anomaly while flying its mission is held and an incident is opened;
+the local stub agent "answers" a few ticks later.
 """
 
 from __future__ import annotations
 
 import math
 import random
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from operator_station.agent import IncidentContext, StubAgent, summarize_telemetry
 from sim_core import (
     Anomaly,
     BandInterference,
@@ -19,6 +23,7 @@ from sim_core import (
     DroneState,
     DroneView,
     ForecastBand,
+    Incident,
     Interference,
     JammerConfig,
     JammerInfo,
@@ -38,6 +43,9 @@ LANDING_TICKS = 5
 FORECAST_EVERY_S = 5.0
 FORECAST_STEPS = 30
 ALERT_LOG_MAX = 50
+AGENT_TICKS = 3  # an incident stays "analyzing" this many ticks
+HISTORY_ROWS = 120  # telemetry kept per drone for the stub agent
+INCIDENTS_SHOWN = 20
 # signal -> (nominal level, half width of the forecast band)
 BASELINE = {"avg_cn0": (NOMINAL_CN0, 1.6), "cn0_std": (2.0, 0.8), "sat_count": (float(N_SATS), 3.0)}
 
@@ -45,6 +53,7 @@ BASELINE = {"avg_cn0": (NOMINAL_CN0, 1.6), "cn0_std": (2.0, 0.8), "sat_count": (
 @dataclass
 class _Drone:
     cfg: DroneConfig
+    route: list[tuple[float, float]]  # current waypoints (the configured ones until rerouted)
     x: float
     y: float
     est_x: float
@@ -64,6 +73,9 @@ class _Drone:
     raised: dict[str, Anomaly] = field(default_factory=dict)  # kind -> current anomaly
     forecasts: list[ForecastBand] = field(default_factory=list)
     forecast_ts: float = -1e9
+    loop: bool = False
+    rerouted: bool = False
+    history: deque[Telemetry] = field(default_factory=lambda: deque(maxlen=HISTORY_ROWS))
 
 
 def _deny_radius(cfg: JammerConfig) -> float:
@@ -79,22 +91,31 @@ class FakeSimulation:
         self._jammers: dict[str, JammerConfig] = {j.id: j for j in scenario.jammers}
         self._drones: dict[str, _Drone] = {}
         for i, cfg in enumerate(scenario.drones):
-            rng = random.Random(scenario.seed + i)
-            wx, wy = cfg.waypoints[0]
-            ang = rng.uniform(0, 2 * math.pi)
-            self._drones[cfg.id] = _Drone(
-                cfg,
-                wx,
-                wy,
-                wx,
-                wy,
-                rng,
-                wind=(cfg.wind_mps * math.cos(ang), cfg.wind_mps * math.sin(ang)),
-                target=1 if len(cfg.waypoints) > 1 else 0,
-            )
+            self._drones[cfg.id] = self._make_drone(cfg, scenario.seed + i)
         self._spoofers: dict[str, SpooferConfig] = {s.id: s for s in scenario.spoofers}
         self._alerts: list[Anomaly] = []
         self._last: WorldSnapshot | None = None
+        self._incidents: dict[str, Incident] = {}
+        self._open: dict[str, str] = {}  # drone_id -> open incident id
+        self._agent_wait: dict[str, int] = {}  # incident id -> ticks left "analyzing"
+
+    @staticmethod
+    def _make_drone(cfg: DroneConfig, seed: int) -> _Drone:
+        rng = random.Random(seed)
+        wx, wy = cfg.waypoints[0]
+        ang = rng.uniform(0, 2 * math.pi)
+        return _Drone(
+            cfg,
+            [(float(x), float(y)) for x, y in cfg.waypoints],
+            wx,
+            wy,
+            wx,
+            wy,
+            rng,
+            wind=(cfg.wind_mps * math.cos(ang), cfg.wind_mps * math.sin(ang)),
+            target=1 if len(cfg.waypoints) > 1 else 0,
+            loop=cfg.loop,
+        )
 
     @classmethod
     def from_file(cls, path: str | Path) -> FakeSimulation:
@@ -107,9 +128,10 @@ class FakeSimulation:
 
     @property
     def finished(self) -> bool:
+        """Same rule as the real simulation: a duration wins, else all drones done."""
         dur = self.scenario.duration_s
-        if dur is not None and self.now > dur:
-            return True
+        if dur is not None:
+            return self.now > dur
         return bool(self._drones) and all(
             d.mode in ("ARRIVED", "LANDED") for d in self._drones.values()
         )
@@ -135,6 +157,22 @@ class FakeSimulation:
             raise KeyError(spoofer_id)
         del self._spoofers[spoofer_id]
 
+    def add_drone(self, config: DroneConfig) -> None:
+        if config.id in self._drones:
+            raise ValueError(f"drone id already used: {config.id}")
+        d = self._make_drone(config, self.scenario.seed + len(self._drones))
+        if len(d.route) == 1 and not d.loop:
+            d.mode = "ARRIVED"  # only a start position: it waits for an itinerary
+        self._drones[config.id] = d
+
+    def remove_drone(self, drone_id: str) -> None:
+        del self._drones[drone_id]  # KeyError when unknown
+        incident_id = self._open.pop(drone_id, None)
+        if incident_id is not None:
+            inc = self._incidents[incident_id]
+            inc.status, inc.resolved_ts = "dismissed", self.now
+            self._agent_wait.pop(incident_id, None)
+
     def send_command(self, drone_id: str, action: str) -> None:
         d = self._drones[drone_id]  # KeyError when unknown
         if action == "HOLD" and d.mode == "MISSION":
@@ -145,9 +183,32 @@ class FakeSimulation:
             d.mode = "LANDING"
             d.landing_left = LANDING_TICKS
 
+    def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None:
+        d = self._drones[drone_id]  # KeyError when unknown
+        if not waypoints:
+            raise ValueError("a route needs at least one waypoint")
+        if d.mode in ("LANDING", "LANDED"):
+            raise ValueError(f"{drone_id} is {d.mode.lower()}: it cannot take a route")
+        d.route = [(float(x), float(y)) for x, y in waypoints]
+        d.loop, d.rerouted, d.target, d.mode = False, True, 0, "MISSION"
+        incident_id = self._open.pop(drone_id, None)
+        if incident_id is not None:
+            inc = self._incidents[incident_id]
+            inc.status, inc.resolved_ts, inc.new_route = "resolved", self.now, list(d.route)
+
+    def dismiss_incident(self, incident_id: str, resume: bool = True) -> None:
+        inc = self._incidents[incident_id]  # KeyError when unknown
+        if inc.status not in ("analyzing", "awaiting_route"):
+            raise ValueError(f"incident {incident_id} is already {inc.status}")
+        inc.status, inc.resolved_ts = "dismissed", self.now
+        self._open.pop(inc.drone_id, None)
+        if resume:
+            self.send_command(inc.drone_id, "RESUME")
+
     # ---- stepping ------------------------------------------------------
     def step(self) -> WorldSnapshot:
         dt = 0.0 if self.ticks == 0 else self.scenario.dt
+        self._run_agent()
         self._last = self._build(self.now, dt)
         self.ticks += 1
         return self._last
@@ -156,10 +217,23 @@ class FakeSimulation:
         if self._last is None:
             return self._build(0.0, 0.0, commit=False)
         # jammer and spoofer lists may have changed since the last step
+        # so may routes and incidents
+        # and so may the fleet: a drone added since has no view yet, a removed one is dropped
+        last = {v.state.drone_id: v for v in self._last.drones}
+        ts = self._last.ts
+        jammers = [j for j in self._jammers.values() if self._jammer_active(j, ts)]
+        drones = []
+        for drone_id, d in self._drones.items():
+            v = last.get(drone_id) or self._view(d, ts, 0.0, jammers, False)
+            drones.append(
+                v.model_copy(update={"waypoints": list(d.route), "target_index": _target(d)})
+            )
         return self._last.model_copy(
             update={
                 "jammers": self._jammer_info(self._last.ts),
                 "spoofers": self._spoofer_info(self._last.ts),
+                "drones": drones,
+                "incidents": self._incident_list(),
             }
         )
 
@@ -209,7 +283,10 @@ class FakeSimulation:
         if d.mode != "MISSION":
             d.speed = 0.0
             return
-        wps = d.cfg.waypoints
+        wps = d.route
+        if len(wps) == 1 and not d.rerouted and not d.loop:  # a start position: nowhere to go
+            d.mode, d.speed = "ARRIVED", 0.0
+            return
         remaining = d.cfg.speed_mps * dt
         d.speed = d.cfg.speed_mps if dt > 0 else 0.0
         while remaining > 1e-9:
@@ -220,7 +297,7 @@ class FakeSimulation:
                 remaining -= dist
                 if d.target + 1 < len(wps):
                     d.target += 1
-                elif d.cfg.loop and len(wps) > 1:
+                elif d.loop and len(wps) > 1:
                     d.target = 0
                 else:
                     d.mode, d.speed = "ARRIVED", 0.0
@@ -246,6 +323,7 @@ class FakeSimulation:
             jammers=self._jammer_info(ts),
             spoofers=self._spoofer_info(ts),
             alerts=list(self._alerts),
+            incidents=self._incident_list(),
             store="memory",
         )
 
@@ -310,6 +388,7 @@ class FakeSimulation:
             min_cn0=mn,
             cn0_std=sd,
             sat_count=n_sats,
+            target_index=_target(d),
         )
         state = DroneState(
             ts=ts,
@@ -321,13 +400,15 @@ class FakeSimulation:
             mode=d.mode,  # type: ignore[arg-type]
         )
         if commit:
+            d.history.append(tel)
             self._detect(d, ts, tel, drop)
             self._forecast(d, ts)
         return DroneView(
             state=state,
             telemetry=tel,
             interference=Interference(ts=ts, drone_id=d.cfg.id, bands=bands, spoof=spoof),
-            waypoints=list(d.cfg.waypoints),
+            waypoints=list(d.route),
+            target_index=_target(d),
             anomalies=list(d.raised.values()),
             forecasts=list(d.forecasts),
         )
@@ -381,6 +462,7 @@ class FakeSimulation:
         for kind in list(d.raised):
             if kind not in found:
                 del d.raised[kind]
+        fresh: list[Anomaly] = []
         for kind, (signal, observed) in found.items():
             nominal, half = BASELINE[signal]
             lo, hi = nominal - half, nominal + half
@@ -407,7 +489,69 @@ class FakeSimulation:
             if kind not in d.raised:
                 self._alerts.append(a)
                 del self._alerts[:-ALERT_LOG_MAX]
+                fresh.append(a)
             d.raised[kind] = a
+        if fresh:
+            self._on_fresh(d, ts, tel, fresh)
+
+    # ---- incidents -------------------------------------------------------
+    def _on_fresh(self, d: _Drone, ts: float, tel: Telemetry, fresh: list[Anomaly]) -> None:
+        """Hold the drone and open an incident, or add to the one already open."""
+        open_id = self._open.get(d.cfg.id)
+        if open_id is not None:
+            inc = self._incidents[open_id]
+            inc.anomalies = [*inc.anomalies, *fresh]
+            return
+        if not self.scenario.operator.auto_hold or d.mode != "MISSION":
+            return
+        d.mode = "HOLD"
+        incident_id = f"inc-{len(self._incidents) + 1}-{d.cfg.id}"
+        self._incidents[incident_id] = Incident(
+            incident_id=incident_id,
+            drone_id=d.cfg.id,
+            opened_ts=ts,
+            status="analyzing",
+            anomalies=list(fresh),
+            hold_x=tel.x,
+            hold_y=tel.y,
+            route=list(d.route),
+            target_index=tel.target_index,
+        )
+        self._open[d.cfg.id] = incident_id
+        self._agent_wait[incident_id] = AGENT_TICKS
+
+    def _run_agent(self) -> None:
+        for incident_id, left in list(self._agent_wait.items()):
+            if left > 1:
+                self._agent_wait[incident_id] = left - 1
+                continue
+            del self._agent_wait[incident_id]
+            inc = self._incidents[incident_id]
+            d = self._drones[inc.drone_id]
+            answer = StubAgent().analyze(
+                IncidentContext(
+                    drone_id=inc.drone_id,
+                    ts=inc.opened_ts,
+                    route=inc.route,
+                    target_index=inc.target_index,
+                    hold_x=inc.hold_x,
+                    hold_y=inc.hold_y,
+                    anomalies=inc.anomalies,
+                    telemetry=summarize_telemetry(list(d.history)),
+                )
+            )
+            inc.agent = "stub"
+            for key, value in answer.model_dump().items():
+                setattr(inc, key, value)
+            if inc.status == "analyzing":
+                inc.status = "awaiting_route"
+
+    def _incident_list(self) -> list[Incident]:
+        items = list(self._incidents.values())
+        open_ids = {i.incident_id for i in items if i.status in ("analyzing", "awaiting_route")}
+        closed = [i.incident_id for i in items if i.incident_id not in open_ids]
+        keep = open_ids | set(closed[len(closed) - max(0, INCIDENTS_SHOWN - len(open_ids)) :])
+        return [i.model_copy(deep=True) for i in items if i.incident_id in keep]
 
     def _forecast(self, d: _Drone, ts: float) -> None:
         if ts < FORECAST_EVERY_S or ts - d.forecast_ts < FORECAST_EVERY_S:
@@ -433,6 +577,10 @@ class FakeSimulation:
                 )
             )
         d.forecasts = bands
+
+
+def _target(d: _Drone) -> int | None:
+    return d.target if d.mode in ("MISSION", "HOLD") else None
 
 
 def add_demo_spoofer(sim: FakeSimulation) -> None:

@@ -9,6 +9,13 @@
   let snap = null;         // latest WorldSnapshot
   let status = { playing: false, speed: 5, finished: false, name: "" };
   let selected = null;
+  let view = null;         // last map transform: { ox, oy, mw, mh, scale, wm, hm }
+  let adding = false;      // add-drone mode: the next map click places a drone
+  let addBusy = false;
+  let pendingDraw = null;  // id of a drone just placed: draw its itinerary once it is in a snapshot
+  let drawing = null;      // itinerary draw mode: { id, pts: [[x, y]...], cursor: [x, y]|null, busy }
+  let incErr = {};         // incident_id -> inline error text
+  let lastIncSig = "";
   let connected = false;
   const trails = {};       // drone_id -> [[x, y], ...]
   let lastTs = -1;
@@ -70,6 +77,8 @@
     if (data.ts < lastTs) { // reset
       for (const o of [trails, observed, segments, spans]) for (const k in o) delete o[k];
       lastAlertSig = "";
+      drawing = null; incErr = {}; lastIncSig = "";
+      adding = false; pendingDraw = null;
     }
     lastTs = data.ts;
     snap = data;
@@ -81,9 +90,13 @@
       if (tr.length > TRAIL_LEN) tr.shift();
     }
     accumulate(data);
+    if (pendingDraw && droneById(pendingDraw)) { const id = pendingDraw; pendingDraw = null; startDraw(id); }
     updateHeader();
     updateFleet();
     updateAlerts();
+    updateIncidents();
+    updateBanner();
+    updateDrawBar();
     draw();
     drawChart();
   }
@@ -155,7 +168,12 @@
   const rows = {};
   function updateFleet() {
     const body = $("fleet-body");
-    if (!snap || !snap.drones.length) return;
+    if (!snap) return;
+    if (!snap.drones.length) {
+      for (const id of Object.keys(rows)) forgetDrone(id);
+      body.innerHTML = '<tr><td colspan="9" class="muted">No drones yet. Click "Add drone", then click the map.</td></tr>';
+      return;
+    }
     if (body.querySelector("td[colspan]")) body.innerHTML = "";
     const seen = new Set();
     for (const v of snap.drones) {
@@ -169,9 +187,13 @@
           '<td class="num js"></td><td><div class="row-actions">' +
           '<button type="button" data-a="HOLD">Hold</button>' +
           '<button type="button" data-a="RESUME">Resume</button>' +
-          '<button type="button" data-a="LAND">Land</button></div></td>';
+          '<button type="button" data-a="LAND">Land</button>' +
+          '<button type="button" data-a="DRAW" title="Draw a new itinerary on the map">Draw</button>' +
+          '<button type="button" data-a="REMOVE" title="Remove this drone">Remove</button></div></td>';
         tr.addEventListener("click", (e) => {
           const b = e.target.closest("button");
+          if (b && b.dataset.a === "DRAW") { startDraw(id); return; }
+          if (b && b.dataset.a === "REMOVE") { removeDrone(id); return; }
           if (b) {
             fetch("/api/drones/" + encodeURIComponent(id) + "/command", {
               method: "POST", headers: { "Content-Type": "application/json" },
@@ -188,7 +210,17 @@
       const t = v.telemetry, st = droneStatus(v), err = posError(v), js = maxJS(v);
       tr.classList.toggle("sel", selected === id);
       tr.querySelector(".id").textContent = id;
-      tr.querySelector(".mode").textContent = v.state.mode;
+      const modeTd = tr.querySelector(".mode");
+      modeTd.textContent = v.state.mode;
+      if (isAwaiting(v)) {
+        const p = document.createElement("span");
+        p.className = "pill pill-warn needs"; p.textContent = "Needs itinerary";
+        modeTd.append(" ", p);
+      } else if (openIncFor(id)) {
+        const p = document.createElement("span");
+        p.className = "pill pill-critical needs"; p.textContent = "Incident";
+        modeTd.append(" ", p);
+      }
       const pill = tr.querySelector(".fix");
       pill.textContent = statusLabel[st];
       pill.className = "pill fix " + { ok: "pill-ok", warn: "pill-warn", crit: "pill-critical" }[st];
@@ -202,12 +234,24 @@
       tr.querySelector(".js").textContent = js != null ? js.toFixed(1) : "-";
     }
     for (const id of Object.keys(rows)) {
-      if (!seen.has(id)) { rows[id].remove(); delete rows[id]; }
+      if (!seen.has(id)) forgetDrone(id);
     }
+  }
+  function forgetDrone(id) {
+    if (rows[id]) { rows[id].remove(); delete rows[id]; }
+    for (const o of [trails, observed, segments, spans]) delete o[id];
+    if (selected === id) selected = null;
+    if (drawing && drawing.id === id) { drawing = null; canvas.style.cursor = ""; }
+  }
+  async function removeDrone(id) {
+    try {
+      const r = await fetch("/api/drones/" + encodeURIComponent(id), { method: "DELETE" });
+      if (!r.ok) setDrawError("Could not remove " + id + " (HTTP " + r.status + ")");
+    } catch (e) { setDrawError("Network error: " + e.message); }
   }
 
   function refreshSelection() {
-    updateFleet(); updateAlertSel(); draw(); drawChart();
+    updateFleet(); updateAlertSel(); updateIncidents(); updateDrawBar(); draw(); drawChart();
   }
 
   // ---- alert log -----------------------------------------------------------
@@ -271,6 +315,7 @@
     const mw = wm * scale, mh = hm * scale;
     const ox = (W - mw) / 2, oy = pad + (H - pad - bottom - mh) / 2;
     const X = (x) => ox + x * scale, Y = (y) => oy + mh - y * scale;
+    view = { ox, oy, mw, mh, scale, wm, hm };
 
     ctx.fillStyle = css["map-bg"];
     ctx.fillRect(ox, oy, mw, mh);
@@ -291,8 +336,11 @@
     if (snap) {
       for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
       for (const s of snap.spoofers || []) drawSpooferZone(s, X, Y, scale);
+      for (const inc of openIncidents()) drawAvoidZone(inc, X, Y, scale);
       for (const v of snap.drones) drawRoute(v, X, Y);
       for (const v of snap.drones) drawDrone(v, X, Y);
+      for (const inc of openIncidents()) drawHoldMarker(inc, X, Y);
+      if (drawing) drawDraft(X, Y);
       for (const j of snap.jammers) drawJammerMarker(j, X, Y);
       for (const s of snap.spoofers || []) drawSpooferMarker(s, X, Y);
     } else {
@@ -367,12 +415,41 @@
   }
 
   function drawRoute(v, X, Y) {
-    if (v.waypoints.length < 2) return;
-    const sel = selected === v.state.drone_id;
-    ctx.strokeStyle = css.route; ctx.lineWidth = sel ? 2 : 1;
+    const wps = v.waypoints || [];
+    const id = v.state.drone_id, sel = selected === id;
+    if (isAwaiting(v)) {
+      const [x, y] = wps[0];
+      ctx.strokeStyle = css.warn; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.arc(X(x), Y(y), 7, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      return;
+    }
+    if (wps.length < 1) return;
+    const ti = v.target_index;
+    ctx.lineWidth = sel ? 2 : 1;
+    // legs already flown (ending before the target) are faint and dashed
+    ctx.strokeStyle = css.route; ctx.setLineDash(ti != null ? [4, 4] : []);
     ctx.beginPath();
-    v.waypoints.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
-    ctx.stroke();
+    wps.forEach(([x, y], i) => {
+      if (ti != null && i > Math.max(0, ti - 1)) return;
+      i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y));
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+    // remaining legs: drone -> target, then the rest
+    if (ti != null && ti < wps.length) {
+      ctx.strokeStyle = css.accent; ctx.lineWidth = sel ? 2.5 : 1.5;
+      ctx.beginPath(); ctx.moveTo(X(v.state.x), Y(v.state.y));
+      for (let i = ti; i < wps.length; i++) ctx.lineTo(X(wps[i][0]), Y(wps[i][1]));
+      ctx.stroke();
+    } else if (ti == null && wps.length > 1) {
+      ctx.strokeStyle = css.route; ctx.lineWidth = sel ? 2 : 1;
+      ctx.beginPath(); wps.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.stroke();
+    }
+    ctx.fillStyle = css.accent;
+    wps.forEach(([x, y], i) => {
+      ctx.globalAlpha = ti != null && i < ti ? 0.35 : 0.9;
+      ctx.beginPath(); ctx.arc(X(x), Y(y), i === ti ? 4 : 2.5, 0, 2 * Math.PI); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
   }
 
   function drawDrone(v, X, Y) {
@@ -400,6 +477,19 @@
       }
       ctx.strokeStyle = col; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ex, ey, 6, 0, 2 * Math.PI); ctx.stroke();
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 280);
+    if (openIncFor(id)) { // held drone: pulsing dashed outer ring
+      ctx.strokeStyle = css.crit; ctx.lineWidth = 2.5; ctx.globalAlpha = 0.45 + 0.55 * pulse;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(px, py, 27 + 3 * pulse, 0, 2 * Math.PI); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    if (isAwaiting(v)) {
+      ctx.strokeStyle = css.warn; ctx.lineWidth = 2.5; ctx.globalAlpha = 0.45 + 0.55 * pulse;
+      ctx.beginPath(); ctx.arc(px, py, 25 + 3 * pulse, 0, 2 * Math.PI); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = css.warn; ctx.font = "700 11px " + css.font; ctx.textAlign = "left";
+      ctx.fillText("needs itinerary", px + 12, py + 22);
     }
     const top = topAnomaly(v);
     if (top) {
@@ -571,6 +661,341 @@
     c.textAlign = "right"; c.fillText("simulated time (mm:ss)", W - R, 12);
   }
 
+  // ---- incidents and itinerary drawing -----------------------------------------
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const allIncidents = () => (snap && Array.isArray(snap.incidents) ? snap.incidents : []);
+  const isOpen = (i) => i.status === "analyzing" || i.status === "awaiting_route";
+  const openIncidents = () => allIncidents().filter(isOpen);
+  const openIncFor = (id) => openIncidents().find((i) => i.drone_id === id) || null;
+  const droneById = (id) => (snap ? snap.drones.find((v) => v.state.drone_id === id) : null) || null;
+  const isAwaiting = (v) => !!v && (v.waypoints || []).length === 1 && v.state.mode === "ARRIVED";
+  const isGone = (v) => /LAND/i.test(v.state.mode || "");
+  const dronePos = (v) => (v.telemetry ? [v.telemetry.x, v.telemetry.y] : [v.state.x, v.state.y]);
+  const hasAvoid = (i) => i && i.avoid_x != null && i.avoid_y != null && i.avoid_radius_m != null;
+
+  function segHitsCircle(a, b, cx, cy, r) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    let t = l2 ? ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(a[0] + t * dx - cx, a[1] + t * dy - cy) <= r;
+  }
+  function segHitsAvoid(a, b, inc) {
+    return hasAvoid(inc) && segHitsCircle(a, b, inc.avoid_x, inc.avoid_y, inc.avoid_radius_m);
+  }
+  // placed segments (drone -> p1 -> p2 ...) that cross the avoid zone, by index
+  function draftHits() {
+    const v = drawing && droneById(drawing.id), inc = drawing && openIncFor(drawing.id);
+    const hits = [];
+    if (!v || !hasAvoid(inc)) return hits;
+    const pts = [dronePos(v), ...drawing.pts];
+    for (let i = 1; i < pts.length; i++) hits.push(segHitsAvoid(pts[i - 1], pts[i], inc));
+    return hits;
+  }
+
+  function drawAvoidZone(inc, X, Y, scale) {
+    if (!hasAvoid(inc)) return;
+    const cx = X(inc.avoid_x), cy = Y(inc.avoid_y);
+    ctx.save();
+    ctx.setLineDash([8, 5]); ctx.lineWidth = 2; ctx.strokeStyle = css.crit;
+    ctx.fillStyle = css["deny-fill"]; ctx.globalAlpha = 0.5;
+    ctx.beginPath(); ctx.arc(cx, cy, inc.avoid_radius_m * scale, 0, 2 * Math.PI); ctx.fill();
+    ctx.globalAlpha = 1; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = css.crit; ctx.font = "700 11px " + css.font; ctx.textAlign = "center";
+    ctx.fillText("AVOID " + Math.round(inc.avoid_radius_m) + " m", cx, cy + 4);
+    ctx.restore();
+  }
+
+  function drawHoldMarker(inc, X, Y) {
+    if (inc.hold_x == null || inc.hold_y == null) return;
+    const cx = X(inc.hold_x), cy = Y(inc.hold_y);
+    ctx.strokeStyle = css.crit; ctx.fillStyle = css["map-bg"]; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(cx - 5, cy - 5, 10, 10); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = css.crit; ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
+    ctx.fillText("HOLD " + inc.drone_id, cx + 9, cy + 15);
+  }
+
+  function drawDraft(X, Y) {
+    const v = droneById(drawing.id);
+    if (!v) return;
+    const inc = openIncFor(drawing.id), hits = draftHits();
+    const pts = [dronePos(v), ...drawing.pts];
+    ctx.lineWidth = 2.5;
+    for (let i = 1; i < pts.length; i++) {
+      ctx.strokeStyle = hits[i - 1] ? css.crit : css.accent;
+      ctx.beginPath(); ctx.moveTo(X(pts[i - 1][0]), Y(pts[i - 1][1]));
+      ctx.lineTo(X(pts[i][0]), Y(pts[i][1])); ctx.stroke();
+    }
+    if (drawing.cursor) { // preview leg to the cursor
+      const a = pts[pts.length - 1], b = drawing.cursor;
+      ctx.strokeStyle = segHitsAvoid(a, b, inc) ? css.crit : css.accent;
+      ctx.lineWidth = 1.5; ctx.setLineDash([6, 5]); ctx.globalAlpha = 0.8;
+      ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    ctx.font = "700 11px " + css.font; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    drawing.pts.forEach(([x, y], i) => {
+      ctx.fillStyle = hits[i] ? css.crit : css.accent; ctx.strokeStyle = css["map-bg"]; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(X(x), Y(y), 10, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.fillText(String(i + 1), X(x), Y(y) + .5);
+    });
+    ctx.textBaseline = "alphabetic";
+  }
+
+  // -- draw mode state
+  function startAdd() {
+    if (drawing) return;
+    adding = true; pendingDraw = null;
+    setDrawError("");
+    canvas.style.cursor = "crosshair";
+    refreshSelection();
+  }
+  function stopAdd() {
+    adding = false;
+    if (!drawing) canvas.style.cursor = "";
+    refreshSelection();
+  }
+  async function placeDrone(p) {
+    if (addBusy) return;
+    addBusy = true;
+    const speed = Number($("add-speed").value) || 15;
+    const res = await postJson("/api/drones",
+      { x: Math.round(p[0] * 10) / 10, y: Math.round(p[1] * 10) / 10, speed_mps: speed });
+    addBusy = false;
+    if (!res.ok) { setDrawError(res.error); return; }
+    adding = false;
+    const id = res.data && res.data.drone_id;
+    // go straight on to its itinerary; the snapshot carrying the drone may not be here yet
+    if (id && droneById(id)) startDraw(id); else { pendingDraw = id; refreshSelection(); }
+  }
+  function startDraw(id) {
+    const v = droneById(id);
+    if (!v || isGone(v)) return;
+    adding = false;
+    selected = id;
+    drawing = { id, pts: [], cursor: null, busy: false };
+    setDrawError("");
+    canvas.style.cursor = "crosshair";
+    refreshSelection();
+  }
+  function stopDraw() {
+    drawing = null;
+    canvas.style.cursor = "";
+    setDrawError("");
+    refreshSelection();
+  }
+  function setDrawError(msg) {
+    const e = $("draw-error");
+    e.textContent = msg || ""; e.hidden = !msg;
+  }
+  function undoPoint() {
+    if (!drawing || drawing.busy) return;
+    drawing.pts.pop(); setDrawError(""); updateDrawBar(); draw();
+  }
+  function errText(data, status) {
+    const d = data && data.detail;
+    if (typeof d === "string") return d;
+    if (Array.isArray(d)) return d.map((x) => x.msg || JSON.stringify(x)).join("; ");
+    return "Request failed (" + status + ")";
+  }
+  async function postJson(url, body) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+      let data = null;
+      try { data = await r.json(); } catch (_) { /* no body */ }
+      return { ok: r.ok, data, error: r.ok ? "" : errText(data, r.status) };
+    } catch (e) {
+      return { ok: false, error: "Network error: " + e.message };
+    }
+  }
+  async function sendRoute() {
+    if (!drawing || drawing.busy || !drawing.pts.length) return;
+    const d = drawing;
+    d.busy = true; updateDrawBar();
+    const res = await postJson("/api/drones/" + encodeURIComponent(d.id) + "/route",
+      { waypoints: d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) });
+    d.busy = false;
+    if (drawing !== d) return;
+    if (res.ok) stopDraw();
+    else { setDrawError(res.error); updateDrawBar(); }
+  }
+
+  function mapPoint(e) {
+    if (!view) return null;
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left - view.ox) / view.scale;
+    const y = (view.oy + view.mh - (e.clientY - r.top)) / view.scale;
+    if (x < 0 || y < 0 || x > view.wm || y > view.hm) return null;
+    return [x, y];
+  }
+  // Draw mode owns every map click. (The map currently has no other click behaviour; any future
+  // one must be gated on `!drawing` here.)
+  canvas.addEventListener("click", (e) => {
+    if (adding) {
+      e.preventDefault();
+      const p = mapPoint(e);
+      if (p) placeDrone(p);
+      return;
+    }
+    if (!drawing) return;
+    e.preventDefault();
+    if (drawing.busy || e.detail > 1) return; // the 2nd click of a double-click adds nothing
+    const p = mapPoint(e);
+    if (!p) return;
+    drawing.pts.push(p); setDrawError(""); updateDrawBar(); draw();
+  });
+  canvas.addEventListener("dblclick", (e) => { if (drawing) { e.preventDefault(); sendRoute(); } });
+  canvas.addEventListener("mousemove", (e) => {
+    if (!drawing) return;
+    drawing.cursor = mapPoint(e); draw();
+  });
+  canvas.addEventListener("mouseleave", () => { if (drawing) { drawing.cursor = null; draw(); } });
+  document.addEventListener("keydown", (e) => {
+    if (adding && e.key === "Escape") { e.preventDefault(); stopAdd(); return; }
+    if (!drawing) return;
+    const t = e.target, tag = t && t.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    if (e.key === "Escape") { e.preventDefault(); stopDraw(); }
+    else if (e.key === "Backspace") { e.preventDefault(); undoPoint(); }
+    else if (e.key === "Enter" && tag !== "BUTTON") { e.preventDefault(); sendRoute(); }
+  });
+  $("btn-draw-start").addEventListener("click", () => { if (selected) startDraw(selected); });
+  $("btn-draw-undo").addEventListener("click", undoPoint);
+  $("btn-draw-send").addEventListener("click", sendRoute);
+  $("btn-draw-cancel").addEventListener("click", stopDraw);
+  $("btn-add-drone").addEventListener("click", startAdd);
+  $("btn-add-cancel").addEventListener("click", stopAdd);
+
+  function updateDrawBar() {
+    const on = !!drawing;
+    $("btn-draw-undo").hidden = !on; $("btn-draw-send").hidden = !on; $("btn-draw-cancel").hidden = !on;
+    const start = $("btn-draw-start");
+    start.hidden = on || adding;
+    $("btn-add-drone").hidden = on || adding;
+    $("btn-add-cancel").hidden = !adding;
+    $("add-speed-wrap").hidden = !adding;
+    const sv = selected && droneById(selected);
+    start.disabled = !sv || isGone(sv);
+    start.textContent = sv ? "Draw itinerary: " + selected : "Draw itinerary";
+    const hint = $("draw-hint");
+    $("draw-bar").classList.toggle("active", on || adding);
+    if (adding) {
+      hint.classList.remove("warn");
+      hint.textContent = "Adding a drone: click the map where it starts, then click its itinerary. Esc cancels.";
+      return;
+    }
+    if (!on) {
+      hint.classList.remove("warn");
+      hint.textContent = snap && !snap.drones.length ? 'No drones yet: click "Add drone", then click the map.' : sv ? "Draw an itinerary for the selected drone." : "Select a drone, then draw an itinerary.";
+      return;
+    }
+    const n = drawing.pts.length, bad = draftHits().filter(Boolean).length;
+    $("btn-draw-send").disabled = !n || drawing.busy;
+    $("btn-draw-undo").disabled = !n || drawing.busy;
+    hint.textContent = "Drawing itinerary for " + drawing.id + ": " + n + (n === 1 ? " point" : " points") +
+      (drawing.busy ? ". Sending..." : ". Click to add, Backspace undo, Enter or double-click send, Esc cancel.") +
+      (bad ? " Warning: " + bad + (bad === 1 ? " segment crosses" : " segments cross") + " the avoid zone (red)." : "");
+    hint.classList.toggle("warn", bad > 0);
+  }
+
+  // -- incidents panel
+  function updateIncidents() {
+    const panel = $("incidents-panel");
+    const all = allIncidents();
+    panel.hidden = !all.length;
+    const sig = JSON.stringify([all.map((i) => [i.incident_id, i.status, i.summary, i.explanation, i.request,
+      i.agent, i.avoid_radius_m, (i.anomalies || []).length]), selected, incErr, drawing ? drawing.id : null]);
+    if (sig === lastIncSig) return;
+    lastIncSig = sig;
+    const open = $("incidents-open"), closed = $("incidents-closed");
+    open.textContent = ""; closed.textContent = "";
+    const opens = all.filter(isOpen), done = all.filter((i) => !isOpen(i)).slice(-5).reverse();
+    $("incidents-count").textContent = opens.length ? String(opens.length) : "";
+    if (!opens.length && all.length) open.appendChild(el("p", "muted small", "No open incidents."));
+    for (const inc of opens.slice().reverse()) open.appendChild(incidentCard(inc));
+    const det = $("incidents-closed-wrap");
+    det.hidden = !done.length;
+    $("incidents-closed-sum").textContent = "Closed incidents (" + done.length + ")";
+    for (const inc of done) {
+      const row = el("div", "inc-closed");
+      row.append(el("strong", null, inc.drone_id), el("span", "muted", " " + fmtTime(inc.opened_ts) + " "),
+        el("span", "pill pill-muted", inc.status));
+      if (inc.summary) row.append(el("span", "muted inc-closed-sum", " " + inc.summary));
+      row.addEventListener("click", () => { selected = inc.drone_id; refreshSelection(); });
+      closed.appendChild(row);
+    }
+  }
+
+  function incidentCard(inc) {
+    const card = el("div", "inc-card" + (selected === inc.drone_id ? " sel" : ""));
+    card.addEventListener("click", () => { selected = inc.drone_id; refreshSelection(); });
+    const head = el("div", "inc-head");
+    head.append(el("strong", null, inc.drone_id), el("span", "muted mono", "opened " + fmtTime(inc.opened_ts)),
+      el("span", "pill " + (inc.status === "analyzing" ? "pill-warn" : "pill-critical"),
+        inc.status === "analyzing" ? "analysing" : "awaiting route"));
+    card.appendChild(head);
+    if (inc.status === "analyzing") {
+      card.appendChild(el("p", "inc-analysing", "Agent analysing… the drone is on hold."));
+    } else {
+      if (inc.summary) card.appendChild(el("p", "inc-summary", inc.summary));
+      if (inc.explanation) card.appendChild(el("p", "inc-expl", inc.explanation));
+      if (inc.request) card.appendChild(el("p", "inc-request", inc.request));
+      if (inc.agent) card.appendChild(el("p", "muted small", "by " + inc.agent));
+    }
+    const an = inc.anomalies || [];
+    if (an.length) {
+      const ul = el("ul", "inc-anoms");
+      for (const a of an) {
+        const li = el("li");
+        li.append(el("span", "pill " + kindPill(a.kind), kindLabel(a.kind)), el("span", "muted", " " + (a.message || a.signal || "")));
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+    const acts = el("div", "inc-actions");
+    const mk = (label, cls, fn) => {
+      const b = el("button", cls, label); b.type = "button";
+      b.addEventListener("click", (e) => { e.stopPropagation(); fn(b); });
+      return b;
+    };
+    acts.append(
+      mk("Draw new itinerary", "primary", () => startDraw(inc.drone_id)),
+      mk("Dismiss & resume", "", (b) => dismiss(inc, true, b)),
+      mk("Dismiss, stay held", "secondary", (b) => dismiss(inc, false, b)));
+    card.appendChild(acts);
+    if (incErr[inc.incident_id]) card.appendChild(el("p", "inline-error", incErr[inc.incident_id]));
+    return card;
+  }
+
+  async function dismiss(inc, resume, btn) {
+    btn.disabled = true;
+    const res = await postJson("/api/incidents/" + encodeURIComponent(inc.incident_id) + "/dismiss", { resume });
+    btn.disabled = false;
+    if (res.ok) delete incErr[inc.incident_id]; else incErr[inc.incident_id] = res.error;
+    lastIncSig = ""; updateIncidents();
+  }
+
+  function updateBanner() {
+    const b = $("banner");
+    const inc = openIncidents().length, aw = snap ? snap.drones.filter(isAwaiting).length : 0;
+    b.hidden = !inc && !aw;
+    if (b.hidden) return;
+    const parts = [];
+    if (inc) parts.push(inc + (inc === 1 ? " open incident" : " open incidents"));
+    if (aw) parts.push(aw + (aw === 1 ? " drone awaiting an itinerary" : " drones awaiting an itinerary"));
+    b.textContent = parts.join(" · ");
+  }
+
+  // pulsing rings need redraws between snapshots
+  setInterval(() => {
+    if (snap && (drawing || openIncidents().length || snap.drones.some(isAwaiting))) draw();
+  }, 120);
+
   // ---- controls ---------------------------------------------------------
   function post(body) {
     return fetch("/api/control", {
@@ -601,5 +1026,6 @@
   resize();
   resizeChart();
   updateHeader();
+  updateDrawBar();
   connect();
 })();

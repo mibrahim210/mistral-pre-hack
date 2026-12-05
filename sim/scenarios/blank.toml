@@ -1,0 +1,27 @@
+# Blank map: no drones. In the web UI, click "Add drone", click the map to place it, then click
+# its itinerary and press Enter. Press Play once the fleet is planned. Two jammers sit where the
+# obvious west-to-east routes cross. The run starts paused (see `sim-web --help`).
+name = "blank"
+seed = 11
+duration_s = 3600
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+
+[[jammers]]
+id = "jam-centre"
+x = 3000
+y = 2100
+deny_radius_m = 600
+path_loss_exponent = 4
+
+[[jammers]]
+id = "jam-south"
+x = 4200
+y = 800
+deny_radius_m = 450
+path_loss_exponent = 4

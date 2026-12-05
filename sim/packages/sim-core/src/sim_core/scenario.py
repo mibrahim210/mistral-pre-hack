@@ -89,6 +89,13 @@ class OperatorConfig(BaseModel):
     detect: bool = True
     detect_every_s: float = 5.0
     detector: dict[str, Any] = Field(default_factory=dict)  # see detector.DetectorConfig
+    # on a fresh anomaly on a drone flying its mission: send HOLD and open an incident
+    auto_hold: bool = True
+    # who explains an incident. "auto": Mistral when MISTRAL_API_KEY is set, else "stub"
+    # (a local, deterministic explanation); "off": no explanation
+    agent: Literal["auto", "mistral", "stub", "off"] = "auto"
+    agent_model: str | None = None  # None: $MISTRAL_MODEL, else "mistral-large-latest"
+    agent_timeout_s: float = 60.0  # per Mistral call; on timeout the stub answers instead
 
 
 class Scenario(BaseModel):

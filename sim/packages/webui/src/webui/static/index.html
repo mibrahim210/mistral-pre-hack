@@ -28,9 +28,24 @@
     </label>
   </div>
 </header>
+<div id="banner" class="banner" role="status" hidden></div>
 <main class="layout">
   <div class="left">
     <section class="map-wrap panel">
+      <div id="draw-bar" class="draw-bar">
+        <span id="draw-hint" class="draw-hint muted"></span>
+        <span class="draw-btns">
+          <label id="add-speed-wrap" class="add-speed" hidden>Speed
+            <input id="add-speed" type="number" min="1" max="60" step="1" value="15"> m/s</label>
+          <button id="btn-add-drone" type="button">Add drone</button>
+          <button id="btn-add-cancel" type="button" hidden>Cancel</button>
+          <button id="btn-draw-start" type="button">Draw itinerary</button>
+          <button id="btn-draw-undo" type="button" hidden>Undo</button>
+          <button id="btn-draw-send" type="button" class="primary" hidden disabled>Send itinerary</button>
+          <button id="btn-draw-cancel" type="button" hidden>Cancel</button>
+        </span>
+      </div>
+      <div id="draw-error" class="inline-error" role="alert" hidden></div>
       <div class="canvas-box"><canvas id="map" aria-label="Map of drones, jamming zones and spoofer zones"></canvas></div>
       <div class="legend" aria-label="Legend">
         <span><i class="sw sw-deny"></i>Jammer deny zone</span>
@@ -39,6 +54,8 @@
         <span><i class="sw sw-true"></i>True position</span>
         <span><i class="sw sw-est"></i>Estimated position</span>
         <span><i class="sw sw-alert"></i>Anomaly raised</span>
+        <span><i class="sw sw-avoid"></i>Avoid zone</span>
+        <span><i class="sw sw-hold"></i>Held drone</span>
       </div>
     </section>
     <section class="chart-wrap panel" id="chart-panel">
@@ -56,6 +73,16 @@
     </section>
   </div>
   <div class="side">
+    <section class="incidents panel" id="incidents-panel" hidden>
+      <h2>Incidents <span id="incidents-count" class="pill pill-critical count"></span></h2>
+      <div class="inc-scroll">
+        <div id="incidents-open"></div>
+        <details id="incidents-closed-wrap" hidden>
+          <summary id="incidents-closed-sum">Closed incidents</summary>
+          <div id="incidents-closed"></div>
+        </details>
+      </div>
+    </section>
     <aside class="fleet panel">
       <h2>Fleet</h2>
       <div class="table-scroll">

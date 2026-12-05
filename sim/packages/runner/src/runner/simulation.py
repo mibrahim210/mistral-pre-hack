@@ -53,7 +53,12 @@ class Simulation:
 
             detector = Detector(op.detector)
         self.operator = OperatorStation(
-            self.bus, store, make_run_info(scenario), config=op, detector=detector
+            self.bus,
+            store,
+            make_run_info(scenario),
+            config=op,
+            detector=detector,
+            routes={cfg.id: list(cfg.waypoints) for cfg in scenario.drones},
         )
         self.jammer = JammerSim(
             list(scenario.jammers),
@@ -87,6 +92,16 @@ class Simulation:
             config, self.bus, seed=self.scenario.seed if seed is None else seed
         )
         self._drone_configs[config.id] = config
+        self._states[config.id] = self.drones[config.id].state  # on the map before its first tick
+        self.operator.assign_route(config.id, list(config.waypoints))
+
+    def remove_drone(self, drone_id: str) -> None:
+        """Take a drone out of the run. KeyError for an unknown drone."""
+        del self.drones[drone_id]
+        self._drone_configs.pop(drone_id, None)
+        self._states.pop(drone_id, None)
+        self._interference.pop(drone_id, None)
+        self.operator.forget(drone_id, self.clock.now)
 
     def add_jammer(self, config: JammerConfig) -> None:
         self.jammer.add_jammer(config)
@@ -102,6 +117,24 @@ class Simulation:
 
     def send_command(self, drone_id: str, action: str) -> None:
         self.operator.send(drone_id, action, self.clock.now)
+
+    def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None:
+        """Give a drone a new itinerary through the operator. KeyError for an unknown drone,
+        ValueError for an empty route or a drone that is landing or landed."""
+        drone = self.drones[drone_id]
+        if not waypoints:
+            raise ValueError("a route needs at least one waypoint")
+        if drone.mode in ("LANDING", "LANDED"):
+            raise ValueError(f"{drone_id} is {drone.mode.lower()}: it cannot take a route")
+        self.operator.set_route(drone_id, waypoints, self.clock.now)
+
+    def dismiss_incident(self, incident_id: str, resume: bool = True) -> None:
+        """Close an incident as a false alarm. KeyError if unknown, ValueError if not open."""
+        self.operator.dismiss_incident(incident_id, self.clock.now, resume=resume)
+
+    def poll(self) -> bool:
+        """Apply agent answers that landed since the last tick. True if anything changed."""
+        return self.operator.poll_agents()
 
     # ---- time ----------------------------------------------------------
     @property
@@ -135,10 +168,14 @@ class Simulation:
         ts = self.clock.now
         views = [
             DroneView(
-                state=self._states[drone_id],
+                # the mode as it is now: a command taken while paused shows without a tick
+                state=self._states[drone_id].model_copy(
+                    update={"mode": self.drones[drone_id].mode}
+                ),
                 telemetry=self.operator.latest.get(drone_id),
                 interference=self._interference.get(drone_id),
-                waypoints=list(self._drone_configs[drone_id].waypoints),
+                waypoints=self.drones[drone_id].waypoints,
+                target_index=self.drones[drone_id].target_index,
                 anomalies=self.operator.anomalies(drone_id),
                 forecasts=self.operator.forecasts(drone_id),
             )
@@ -153,5 +190,6 @@ class Simulation:
             jammers=self.jammer.info(ts),
             spoofers=self.jammer.spoofer_info(ts),
             alerts=list(self.operator.alerts),
+            incidents=self.operator.incident_list(),
             store=self.operator.store.kind,
         )

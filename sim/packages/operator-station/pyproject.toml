@@ -7,6 +7,7 @@ dependencies = [
     "sim-core",
     "telemetry-store",
     "detector",
+    "httpx>=0.27",
 ]
 
 [tool.uv.sources]

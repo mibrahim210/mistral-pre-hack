@@ -198,6 +198,78 @@ def test_land_sequence():
     assert (d.state.x, d.state.y) == p
 
 
+def reroute(bus, waypoints):
+    bus.publish(
+        Topics.command("d"),
+        Command(ts=0.0, drone_id="d", action="REROUTE", waypoints=list(waypoints)),
+    )
+
+
+def test_reroute_from_mission_heads_to_first_new_waypoint():
+    d, bus = make(wp=((0, 0), (100, 0)), loop=True)
+    fly(d, 4)  # estimate at (30, 0), heading to index 1
+    assert d.target_index == 1
+    reroute(bus, [(30, 50), (80, 50)])
+    assert d.mode == "MISSION" and d.waypoints == [(30.0, 50.0), (80.0, 50.0)]
+    assert d.target_index == 0
+    s = d.step(4.0, 1.0)
+    assert d.estimate == pytest.approx((30.0, 10.0))  # straight up from where it believed it was
+    assert s.heading_rad == pytest.approx(math.pi / 2)
+    assert d.report(4.0).target_index == 0
+    last = fly(d, 100, start=5)
+    assert d.state.mode == "ARRIVED" and d.estimate == pytest.approx((80.0, 50.0))
+    assert last < 20  # the rerouted route does not loop even though the config did
+    assert d.target_index is None
+
+
+def test_reroute_steers_from_the_estimate_not_the_truth():
+    d, bus = make(wp=((0, 0), (100, 0)), wind_mps=2.0)
+    fly(d, 5)
+    est, true = d.estimate, (d.state.x, d.state.y)
+    assert est != pytest.approx(true)
+    reroute(bus, [(est[0], est[1] + 100)])
+    d.step(5.0, 1.0)
+    # the commanded move was straight "up" from the estimate
+    assert d.estimate == pytest.approx((est[0], est[1] + 10))
+
+
+def test_reroute_from_hold_and_arrived():
+    d, bus = make()
+    fly(d, 3)
+    cmd(bus, "HOLD")
+    reroute(bus, [(0, 100)])
+    assert d.step(3.0, 1.0).mode == "MISSION"
+    fly(d, 200, start=4)
+    assert d.state.mode == "ARRIVED" and d.estimate == pytest.approx((0.0, 100.0))
+    # an arrived drone takes a new route too
+    reroute(bus, [(50, 100), (50, 150)])
+    assert d.step(300.0, 1.0).mode == "MISSION" and not d.finished
+    fly(d, 100, start=301)
+    assert d.estimate == pytest.approx((50.0, 150.0))
+
+
+def test_planning_start_then_single_waypoint_route_is_flown():
+    d, bus = make(wp=((5, 5),))
+    assert d.step(0.0, 0.0).mode == "ARRIVED" and d.target_index is None
+    reroute(bus, [(5, 55)])
+    fly(d, 20, start=1)
+    assert d.state.mode == "ARRIVED" and d.estimate == pytest.approx((5.0, 55.0))
+
+
+def test_reroute_ignored_when_landing_or_landed_or_empty():
+    d, bus = make()
+    fly(d, 2)
+    reroute(bus, [])
+    assert d.waypoints == [(0.0, 0.0), (100.0, 0.0)]
+    cmd(bus, "LAND")
+    reroute(bus, [(0, 100)])
+    assert d.mode == "LANDING" and d.waypoints == [(0.0, 0.0), (100.0, 0.0)]
+    fly(d, 20, start=2)
+    assert d.state.mode == "LANDED"
+    reroute(bus, [(0, 100)])
+    assert d.step(30.0, 1.0).mode == "LANDED"
+
+
 def test_determinism():
     def run():
         d, _ = make(wp=((0, 0), (200, 100), (0, 100)), wind_mps=1.5, seed=7)

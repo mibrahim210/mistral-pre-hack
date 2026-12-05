@@ -1,0 +1,42 @@
+# Planning first: three drones wait at their start positions (ARRIVED) until the operator draws
+# them an itinerary in the web UI. Two jammers sit where the obvious west-to-east routes cross.
+# A long duration leaves time to plan; without one the run would end at once (all drones done).
+name = "planning"
+seed = 11
+duration_s = 3600
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+
+[[drones]]
+id = "alpha"
+speed_mps = 15
+waypoints = [[300, 2000]]
+
+[[drones]]
+id = "bravo"
+speed_mps = 12
+waypoints = [[300, 600]]
+
+[[drones]]
+id = "charlie"
+speed_mps = 18
+waypoints = [[500, 3600]]
+
+[[jammers]]
+id = "jam-centre"
+x = 3000
+y = 2100
+deny_radius_m = 600
+path_loss_exponent = 4
+
+[[jammers]]
+id = "jam-south"
+x = 4200
+y = 800
+deny_radius_m = 450
+path_loss_exponent = 4

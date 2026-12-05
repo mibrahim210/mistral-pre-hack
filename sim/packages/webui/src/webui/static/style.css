@@ -23,6 +23,7 @@
     --band: rgba(96,165,250,.22); --forecast: #60a5fa;
   }
 }
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { font: 14px/1.4 var(--font); background: var(--bg); color: var(--text);
@@ -101,3 +102,42 @@ tbody tr.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .alert-log .msg { grid-column: 1 / -1; }
   .canvas-box { flex: none; height: 62vw; min-height: 260px; }
 }
+
+.banner { background: color-mix(in srgb, var(--crit) 14%, var(--panel)); color: var(--crit);
+  border-bottom: 1px solid var(--crit); padding: 6px 16px; font-weight: 600; }
+.draw-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  padding: 0 0 8px; }
+.draw-bar.active { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid var(--accent);
+  border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.draw-hint { flex: 1; min-width: 200px; font-size: 13px; }
+.draw-bar.active .draw-hint { color: var(--text); }
+.draw-hint.warn { color: var(--crit) !important; font-weight: 600; }
+.draw-btns { display: flex; gap: 6px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.secondary { color: var(--muted); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.add-speed { font-size: 13px; display: inline-flex; align-items: center; gap: 4px; }
+.add-speed input { width: 56px; }
+.inline-error { color: var(--crit); font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; }
+.small { font-size: 12px; margin: 2px 0; }
+.sw-avoid { background: var(--deny-fill); border: 2px dashed var(--crit); }
+.sw-hold { border: 2.5px dashed var(--crit); background: transparent; }
+.incidents { flex: none; max-height: 42%; }
+.incidents h2 .count { margin-left: 6px; text-transform: none; letter-spacing: 0; }
+.inc-scroll { overflow: auto; min-height: 0; }
+.inc-card { border: 1px solid var(--crit); border-left-width: 4px; border-radius: 6px; padding: 8px 10px;
+  margin-bottom: 8px; cursor: pointer; }
+.inc-card.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.inc-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.inc-card p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.inc-summary { font-weight: 600; }
+.inc-request { border-left: 3px solid var(--accent); padding-left: 8px; }
+.inc-analysing { color: var(--warn); font-style: italic; }
+.inc-anoms { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
+.inc-anoms li { margin: 2px 0; overflow-wrap: anywhere; }
+.inc-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.inc-actions button { padding: 3px 10px; font-size: 13px; }
+#incidents-closed-wrap summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 4px 0; }
+.inc-closed { font-size: 12px; padding: 3px 0; cursor: pointer; border-bottom: 1px solid var(--border); }
+.inc-closed-sum { overflow-wrap: anywhere; }
+td .needs { margin-left: 4px; font-size: 11px; }

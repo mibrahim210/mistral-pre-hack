@@ -1078,6 +1078,7 @@ version = "0.1.0"
 source = { editable = "packages/operator-station" }
 dependencies = [
     { name = "detector" },
+    { name = "httpx" },
     { name = "sim-core" },
     { name = "telemetry-store" },
 ]
@@ -1085,6 +1086,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "detector", editable = "packages/detector" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "sim-core", editable = "packages/sim-core" },
     { name = "telemetry-store", editable = "packages/telemetry-store" },
 ]

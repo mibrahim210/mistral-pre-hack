@@ -14,8 +14,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 FlightMode = Literal["MISSION", "HOLD", "LANDING", "LANDED", "ARRIVED"]
-CommandAction = Literal["HOLD", "RESUME", "LAND"]
+CommandAction = Literal["HOLD", "RESUME", "LAND", "REROUTE"]
 AnomalyKind = Literal["jamming_suspected", "spoofing_suspected", "signal_loss", "anomaly"]
+IncidentStatus = Literal["analyzing", "awaiting_route", "resolved", "dismissed"]
 
 
 class DroneState(BaseModel):
@@ -96,12 +97,18 @@ class Telemetry(BaseModel):
     sat_count: int = 0
     # the per-satellite detail behind the aggregates
     sats: list[SatObs] = Field(default_factory=list)
+    # index of the route waypoint the drone is heading to; None once it has nowhere to go.
+    # Not stored: the operator reads it from the latest message only.
+    target_index: int | None = None
 
 
 class Command(BaseModel):
+    """An order from the operator. ``REROUTE`` replaces the drone's route with ``waypoints``."""
+
     ts: float
     drone_id: str
     action: CommandAction
+    waypoints: list[tuple[float, float]] | None = None  # REROUTE only
 
 
 class JammerInfo(BaseModel):
@@ -165,11 +172,40 @@ class ForecastBand(BaseModel):
     hi: list[float]
 
 
+class Incident(BaseModel):
+    """The operator stopped a drone on an anomaly and needs a new itinerary for it.
+
+    ``analyzing`` while the agent works on an explanation, then ``awaiting_route``. Sending the
+    drone a route resolves it; the operator may also dismiss it as a false alarm. Positions are
+    what the drone reported, never the truth.
+    """
+
+    incident_id: str
+    drone_id: str
+    opened_ts: float
+    status: IncidentStatus
+    anomalies: list[Anomaly] = Field(default_factory=list)
+    hold_x: float  # reported position when the hold was sent
+    hold_y: float
+    route: list[tuple[float, float]] = Field(default_factory=list)  # itinerary at the time
+    target_index: int | None = None  # waypoint it was heading to, if known
+    agent: str = ""  # "mistral:<model>", "stub", "off", or "stub (mistral failed: ...)"
+    summary: str = ""  # one-line headline
+    explanation: str = ""  # what the problem is and where on the itinerary
+    request: str = ""  # the agent's ask to the operator for a new itinerary
+    avoid_x: float | None = None  # estimated zone to avoid, None if unknown
+    avoid_y: float | None = None
+    avoid_radius_m: float | None = None
+    resolved_ts: float | None = None
+    new_route: list[tuple[float, float]] | None = None
+
+
 class DroneView(BaseModel):
     state: DroneState
     telemetry: Telemetry | None = None
     interference: Interference | None = None
-    waypoints: list[tuple[float, float]] = Field(default_factory=list)
+    waypoints: list[tuple[float, float]] = Field(default_factory=list)  # current route
+    target_index: int | None = None  # index into waypoints the drone is heading to
     anomalies: list[Anomaly] = Field(default_factory=list)  # currently raised for this drone
     forecasts: list[ForecastBand] = Field(default_factory=list)  # latest per signal
 
@@ -184,4 +220,6 @@ class WorldSnapshot(BaseModel):
     jammers: list[JammerInfo] = Field(default_factory=list)
     spoofers: list[SpooferInfo] = Field(default_factory=list)
     alerts: list[Anomaly] = Field(default_factory=list)  # recent anomaly log, newest last
+    # open incidents and the most recent closed ones, oldest first
+    incidents: list[Incident] = Field(default_factory=list)
     store: str = "none"  # where the operator keeps telemetry: "memory", "clickhouse" or "none"

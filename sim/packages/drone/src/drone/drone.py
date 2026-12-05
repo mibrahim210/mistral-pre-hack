@@ -30,8 +30,12 @@ class Drone:
     Conventions:
     - A route that cannot move (one waypoint, or ``speed_mps <= 0``) goes ``ARRIVED`` on the
       first step, except a single-waypoint ``loop`` route which stays in ``MISSION`` in place.
-    - ``ARRIVED`` and ``LANDED`` are terminal: the truth no longer moves (wind included).
+    - In ``ARRIVED`` and ``LANDED`` the truth no longer moves (wind included). ``LANDED`` is
+      terminal; an ``ARRIVED`` drone can be given a new route.
     - ``LAND`` is accepted from any mode except ``LANDING`` / ``LANDED``.
+    - ``REROUTE`` (from ``MISSION``, ``HOLD`` or ``ARRIVED``) replaces the route: the drone heads
+      from where it believes it is to the first new waypoint, in ``MISSION``. A rerouted route
+      never loops, and a single new waypoint is flown to (not treated as a start position).
     """
 
     def __init__(self, config: DroneConfig, bus: Bus, seed: int = 0) -> None:
@@ -40,6 +44,7 @@ class Drone:
         self._id = config.id
         self._waypoints = [(float(x), float(y)) for x, y in config.waypoints]
         self._loop = config.loop
+        self._rerouted = False
         self._speed = max(0.0, float(config.speed_mps))
 
         angle = random.Random(seed).uniform(0.0, 2.0 * math.pi)
@@ -49,7 +54,9 @@ class Drone:
         self._true = [x0, y0]
         self._est = [x0, y0]
         self._target = 1 if len(self._waypoints) > 1 else 0
-        self._mode: FlightMode = "MISSION"
+        # Only a start position and nowhere to go: it waits (ARRIVED) for an itinerary.
+        waiting = len(self._waypoints) == 1 and not self._loop
+        self._mode: FlightMode = "ARRIVED" if waiting else "MISSION"
         self._landing_elapsed = 0.0
         self._epoch: GnssEpoch | None = None
         self._cmd_speed = 0.0
@@ -77,6 +84,22 @@ class Drone:
         return (self._est[0], self._est[1])
 
     @property
+    def mode(self) -> FlightMode:
+        return self._mode
+
+    @property
+    def waypoints(self) -> list[tuple[float, float]]:
+        """The current route (the configured one until rerouted)."""
+        return list(self._waypoints)
+
+    @property
+    def target_index(self) -> int | None:
+        """Index of the waypoint the drone is heading to; None when it has nowhere to go."""
+        if self._mode in ("ARRIVED", "LANDING", "LANDED"):
+            return None
+        return self._target
+
+    @property
     def finished(self) -> bool:
         """True once ARRIVED or LANDED."""
         return self._mode in ("ARRIVED", "LANDED")
@@ -102,6 +125,18 @@ class Drone:
         elif message.action == "LAND" and self._mode not in ("LANDING", "LANDED"):
             self._mode = "LANDING"
             self._landing_elapsed = 0.0
+        elif message.action == "REROUTE":
+            self._reroute(message.waypoints or [])
+
+    def _reroute(self, waypoints: list[tuple[float, float]]) -> None:
+        if not waypoints or self._mode in ("LANDING", "LANDED"):
+            return
+        self._waypoints = [(float(x), float(y)) for x, y in waypoints]
+        self._loop = False
+        self._rerouted = True
+        self._target = 0
+        self._mode = "MISSION"
+        self._heading = self._bearing_to_target()
 
     # ---- simulation -------------------------------------------------------
     def _bearing_to_target(self) -> float:
@@ -112,7 +147,7 @@ class Drone:
         return math.atan2(dy, dx)
 
     def _stationary_route(self) -> bool:
-        return self._speed <= 0.0 or len(self._waypoints) == 1
+        return self._speed <= 0.0 or (len(self._waypoints) == 1 and not self._rerouted)
 
     def step(self, ts: float, dt: float) -> DroneState:
         """Advance truth and estimate by ``dt`` seconds, publish and return DroneState at ``ts``."""
@@ -207,6 +242,7 @@ class Drone:
             cn0_std=std,
             sat_count=sat_count,
             sats=list(epoch.sats) if epoch is not None else [],
+            target_index=self.target_index,
         )
         self._bus.publish(Topics.telemetry(self._id), telemetry)
         return telemetry

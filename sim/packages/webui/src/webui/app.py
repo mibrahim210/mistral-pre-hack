@@ -11,11 +11,13 @@ from typing import Literal, Protocol
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from sim_core import JammerConfig, Scenario, SpooferConfig, WorldSnapshot
+from pydantic import BaseModel, Field
+from sim_core import DroneConfig, JammerConfig, Scenario, SpooferConfig, WorldSnapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 MIN_SPEED, MAX_SPEED = 0.25, 50.0
+DRONE_NAMES = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+               "india", "juliett", "kilo", "lima", "mike", "november", "oscar", "papa")  # fmt: skip
 
 
 class SimLike(Protocol):
@@ -30,6 +32,13 @@ class SimLike(Protocol):
     def remove_jammer(self, jammer_id: str) -> None: ...
     def add_spoofer(self, config: SpooferConfig) -> None: ...
     def remove_spoofer(self, spoofer_id: str) -> None: ...
+    def add_drone(self, config: DroneConfig) -> None: ...
+    def remove_drone(self, drone_id: str) -> None: ...
+    def set_route(self, drone_id: str, waypoints: list[tuple[float, float]]) -> None: ...
+    def dismiss_incident(self, incident_id: str, resume: bool = True) -> None: ...
+
+    # Optional: ``poll() -> bool`` applies work that finished in the background (agent answers);
+    # called while paused, and a True result is broadcast.
 
 
 class ControlBody(BaseModel):
@@ -41,13 +50,38 @@ class CommandBody(BaseModel):
     action: Literal["HOLD", "RESUME", "LAND"]
 
 
+class DroneBody(BaseModel):
+    """A drone placed on the map: it waits at (x, y) until it is given an itinerary."""
+
+    x: float
+    y: float
+    id: str | None = Field(default=None, min_length=1, max_length=24, pattern=r"^[\w-]+$")
+    speed_mps: float = Field(default=15.0, gt=0, le=60)
+
+
+class RouteBody(BaseModel):
+    waypoints: list[tuple[float, float]] = Field(min_length=1)
+
+
+class DismissBody(BaseModel):
+    resume: bool = True
+
+
 class _Runtime:
-    def __init__(self, factory: Callable[[], SimLike], speed: float, autoplay: bool) -> None:
+    def __init__(self, factory: Callable[[], SimLike], speed: float, autoplay: bool | None) -> None:
         self.factory = factory
         self.speed = min(max(speed, MIN_SPEED), MAX_SPEED)
-        self.playing = autoplay
+        self.auto = autoplay is None  # start paused when the scenario still needs planning
+        self.playing = bool(autoplay)
         self.clients: set[WebSocket] = set()
         self._new_sim()
+        if self.auto:
+            self.playing = self.planned()
+
+    def planned(self) -> bool:
+        """True when the scenario has drones and each of them already has somewhere to go."""
+        drones = self.sim.scenario.drones
+        return bool(drones) and all(len(d.waypoints) > 1 for d in drones)
 
     def close_sim(self) -> None:
         """Let the simulation write what it still holds (telemetry not yet stored)."""
@@ -95,12 +129,18 @@ class _Runtime:
                     await self.broadcast()  # push the final status
                 await asyncio.sleep(self.sim.scenario.dt / self.speed)
             else:
+                poll = getattr(self.sim, "poll", None)
+                if poll is not None and poll():
+                    self.latest = self.sim.snapshot()
+                    await self.broadcast()
                 await asyncio.sleep(0.05)
 
 
 def create_app(
-    sim_factory: Callable[[], SimLike], speed: float = 5.0, autoplay: bool = True
+    sim_factory: Callable[[], SimLike], speed: float = 5.0, autoplay: bool | None = True
 ) -> FastAPI:
+    """``autoplay=None``: play at once only if every drone of the scenario has an itinerary;
+    a scenario that still needs drones or itineraries starts paused, so they can be drawn."""
     rt = _Runtime(sim_factory, speed, autoplay)
 
     @contextlib.asynccontextmanager
@@ -148,6 +188,8 @@ def create_app(
             rt.playing = False
         elif body.action == "reset":
             rt._new_sim()
+            if rt.auto and not rt.planned():
+                rt.playing = False  # back to planning
         elif body.action == "step":
             rt.playing = False
             if not rt.sim.finished:
@@ -171,6 +213,60 @@ def create_app(
     async def _refresh() -> None:
         rt.latest = rt.sim.snapshot()
         await rt.broadcast()
+
+    @app.post("/api/drones", status_code=201)
+    async def add_drone(body: DroneBody) -> dict:
+        world = rt.sim.scenario.world
+        if not (0 <= body.x <= world.width_m and 0 <= body.y <= world.height_m):
+            raise HTTPException(422, "the position is outside the map")
+        used = {d.state.drone_id for d in rt.sim.snapshot().drones}
+        drone_id = body.id or next(
+            (n for n in DRONE_NAMES if n not in used), f"drone-{len(used) + 1}"
+        )
+        if drone_id in used:
+            raise HTTPException(409, f"drone id already used: {drone_id}")
+        config = DroneConfig(id=drone_id, waypoints=[(body.x, body.y)], speed_mps=body.speed_mps)
+        try:
+            rt.sim.add_drone(config)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return {"drone_id": drone_id}
+
+    @app.delete("/api/drones/{drone_id}")
+    async def remove_drone(drone_id: str) -> dict:
+        try:
+            rt.sim.remove_drone(drone_id)
+        except KeyError:
+            raise HTTPException(404, f"unknown drone: {drone_id}") from None
+        await _refresh()
+        return {"drone_id": drone_id}
+
+    @app.post("/api/drones/{drone_id}/route")
+    async def set_route(drone_id: str, body: RouteBody) -> dict:
+        try:
+            rt.sim.set_route(drone_id, list(body.waypoints))
+        except KeyError:
+            raise HTTPException(404, f"unknown drone: {drone_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return {"drone_id": drone_id, "waypoints": [list(p) for p in body.waypoints]}
+
+    @app.post("/api/incidents/{incident_id}/dismiss")
+    async def dismiss_incident(incident_id: str, body: DismissBody | None = None) -> dict:
+        resume = True if body is None else body.resume
+        try:
+            rt.sim.dismiss_incident(incident_id, resume=resume)
+        except KeyError:
+            raise HTTPException(404, f"unknown incident: {incident_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        status = next(
+            (i.status for i in rt.latest.incidents if i.incident_id == incident_id), "dismissed"
+        )
+        return {"incident_id": incident_id, "status": status}
 
     @app.post("/api/jammers", status_code=201)
     async def add_jammer(config: JammerConfig) -> dict:

@@ -1,8 +1,10 @@
 """The station with a hand-made store and detector, so it is tested on its own."""
 
+import threading
 from datetime import UTC, datetime
 
-from operator_station import OperatorStation, make_run_info
+import pytest
+from operator_station import AgentAnswer, OperatorStation, StubAgent, make_run_info
 from sim_core import (
     Anomaly,
     ForecastBand,
@@ -175,3 +177,238 @@ def test_run_info_from_scenario():
     assert (
         make_run_info(Scenario(name="demo")).run_id != make_run_info(Scenario(name="demo")).run_id
     )
+
+
+# ---- auto-hold, incidents, reroute, dismiss ---------------------------------
+ROUTE = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)]
+
+
+class GatedAgent:
+    """Answers from a worker thread once the test opens the gate."""
+
+    name = "fake:gated"
+    synchronous = False
+
+    def __init__(self, fail=False):
+        self.gate = threading.Event()
+        self.contexts = []
+        self.fail = fail
+
+    def analyze(self, ctx):
+        self.contexts.append(ctx)
+        assert self.gate.wait(5)
+        if self.fail:
+            raise RuntimeError("boom")
+        return AgentAnswer(
+            summary="jammer ahead",
+            explanation="near waypoint 1",
+            request="go around",
+            avoid_x=50,
+            avoid_y=10,
+            avoid_radius_m=80,
+        )
+
+
+def hold_station(agent_obj=None, routes=None, **cfg):
+    bus, store = InProcessBus(), ListStore()
+    config = OperatorConfig(store="memory", detect_every_s=5, flush_every_s=5, **cfg)
+    op = OperatorStation(
+        bus, store, RUN, config=config, detector=ScriptedDetector(),
+        routes={"a": ROUTE} if routes is None else routes, agent=agent_obj,
+    )  # fmt: skip
+    commands = []
+    bus.subscribe(Topics.command("*"), lambda _t, m: commands.append(m))
+    return bus, op, commands
+
+
+def feed_mode(bus, op, ts, cn0=39.5, mode="MISSION", drone_id="a"):
+    bus.publish(
+        Topics.telemetry(drone_id),
+        Telemetry(ts=ts, drone_id=drone_id, x=ts * 2, y=0, fix_valid=cn0 > 25, mode=mode,
+                  avg_cn0=cn0, sat_count=22 if cn0 > 25 else 3, target_index=1),
+    )  # fmt: skip
+    op.tick(ts)
+
+
+def jam(bus, op, start=0, end=21, drop_at=12, **kw):
+    for ts in range(start, end):
+        feed_mode(bus, op, float(ts), cn0=39.5 if ts < drop_at else 20.0, **kw)
+
+
+def test_fresh_anomaly_holds_the_drone_and_the_agent_answers_off_thread():
+    agent = GatedAgent()
+    bus, op, commands = hold_station(agent)
+    jam(bus, op)
+    assert [(c.action, c.ts) for c in commands] == [("HOLD", 15.0)]
+    [inc] = op.incident_list()
+    assert inc.status == "analyzing" and inc.drone_id == "a" and inc.opened_ts == 15.0
+    assert (inc.hold_x, inc.hold_y) == (30.0, 0.0)  # reported position, from telemetry
+    assert inc.route == ROUTE and inc.target_index == 1
+    assert [a.kind for a in inc.anomalies] == ["jamming_suspected"]
+    # the tick loop was not blocked: the agent is still waiting at its gate
+    agent.gate.set()
+    assert op.wait_agents(timeout=5)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.agent == "fake:gated"
+    assert inc.summary == "jammer ahead" and inc.avoid_radius_m == 80
+    ctx = agent.contexts[0]
+    assert ctx.route == ROUTE and ctx.target_index == 1 and ctx.hold_x == 30.0
+    start = ctx.telemetry["degradation_start"]
+    assert start["ts"] == 12.0 and start["x"] == 24.0  # where the readings went bad
+    assert ctx.telemetry["baseline"]["avg_cn0"] == 39.5
+
+
+def test_agent_failure_falls_back_to_the_stub():
+    agent = GatedAgent(fail=True)
+    agent.gate.set()
+    bus, op, _ = hold_station(agent)
+    jam(bus, op)
+    op.wait_agents(timeout=5)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route"
+    assert inc.agent == "stub (fake failed: boom)"
+    assert inc.explanation.startswith("[stub]") and inc.avoid_radius_m is not None
+
+
+def test_stub_agent_answers_at_once():
+    bus, op, _ = hold_station(StubAgent())
+    jam(bus, op)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.agent == "stub"
+    assert "waypoint 1 (100, 0)" in inc.explanation and "jamming" in inc.summary
+    # degradation began at x=24 and the hold is at x=30: the zone lies ahead, on the route
+    assert inc.avoid_x > 30 and inc.avoid_y == pytest.approx(0)
+    assert inc.avoid_radius_m >= 250
+    assert "new itinerary" in inc.request
+
+
+def test_agent_from_config_stub_and_off():
+    bus, store = InProcessBus(), ListStore()
+    config = OperatorConfig(store="memory", detect_every_s=5, flush_every_s=5, agent="off")
+    op = OperatorStation(bus, store, RUN, config=config, detector=ScriptedDetector())
+    assert op.agent is None
+    jam(bus, op)
+    [inc] = op.incident_list()
+    assert inc.status == "awaiting_route" and inc.agent == "off" and inc.explanation == ""
+    # "auto" without MISTRAL_API_KEY (conftest empties it) is the stub
+    bus2, store2 = InProcessBus(), ListStore()
+    op2 = OperatorStation(bus2, store2, RUN, config=OperatorConfig(agent="auto"))
+    assert isinstance(op2.agent, StubAgent)
+
+
+def test_only_a_drone_on_its_mission_is_stopped():
+    bus, op, commands = hold_station(StubAgent())
+    jam(bus, op, mode="HOLD")
+    assert op.alerts and not commands and not op.incident_list()
+    bus, op, commands = hold_station(StubAgent(), auto_hold=False)
+    jam(bus, op)
+    assert op.alerts and not commands and not op.incident_list()
+
+
+def test_one_open_incident_per_drone_and_later_anomalies_join_it():
+    bus, op, commands = hold_station(StubAgent())
+    levels = [39.5] * 12 + [20.0] * 8 + [39.5] * 10 + [20.0] * 10
+    for ts, cn0 in enumerate(levels):
+        feed_mode(bus, op, float(ts), cn0=cn0)
+    [inc] = op.incident_list()
+    assert [a.ts for a in inc.anomalies] == [15.0, 30.0]
+    assert [c.action for c in commands] == ["HOLD"]
+
+
+def test_new_route_resolves_the_incident():
+    bus, op, commands = hold_station(StubAgent())
+    jam(bus, op)
+    [inc] = op.incident_list()
+    new = [(30.0, 50.0), (100.0, 50.0)]
+    op.set_route("a", new, ts=21.0)
+    cmd = commands[-1]
+    assert cmd.action == "REROUTE" and cmd.waypoints == new and cmd.ts == 21.0
+    assert op.routes["a"] == new
+    [inc] = op.incident_list()
+    assert inc.status == "resolved" and inc.resolved_ts == 21.0 and inc.new_route == new
+    assert inc.route == ROUTE  # the itinerary at the time of the incident is kept
+    # the next anomaly opens a fresh incident, which knows the new route
+    jam(bus, op, start=21, end=60, drop_at=40)
+    incs = op.incident_list()
+    assert [i.status for i in incs] == ["resolved", "awaiting_route"]
+    assert incs[1].route == new and incs[1].incident_id != incs[0].incident_id
+
+
+def test_route_is_refused_when_empty_or_landing():
+    bus, op, _ = hold_station(StubAgent())
+    with pytest.raises(ValueError):
+        op.set_route("a", [], ts=0.0)
+    feed_mode(bus, op, 0.0, mode="LANDING")
+    with pytest.raises(ValueError):
+        op.set_route("a", [(1.0, 1.0)], ts=1.0)
+
+
+def test_dismiss_resumes_or_not():
+    bus, op, commands = hold_station(StubAgent())
+    jam(bus, op)
+    [inc] = op.incident_list()
+    op.dismiss_incident(inc.incident_id, ts=22.0)
+    assert commands[-1].action == "RESUME"
+    [inc] = op.incident_list()
+    assert inc.status == "dismissed" and inc.resolved_ts == 22.0
+    with pytest.raises(ValueError):
+        op.dismiss_incident(inc.incident_id, ts=23.0)
+    with pytest.raises(KeyError):
+        op.dismiss_incident("nope", ts=23.0)
+    # without resume, the drone stays held
+    bus, op, commands = hold_station(StubAgent())
+    jam(bus, op)
+    op.dismiss_incident(op.incident_list()[0].incident_id, ts=22.0, resume=False)
+    assert [c.action for c in commands] == ["HOLD"]
+
+
+def test_incident_list_keeps_open_ones_and_the_latest_closed():
+    bus, op, _ = hold_station(StubAgent(), routes={})
+    for i in range(25):  # 25 drones, each stopped once
+        for ts in range(21):
+            feed_mode(bus, op, float(ts + 100 * i), cn0=39.5 if ts < 12 else 20.0, drone_id=f"d{i}")
+    ids = [i.incident_id for i in op.incidents.values()]
+    assert len(ids) == 25
+    for n, incident_id in enumerate(ids[:24]):
+        op.dismiss_incident(incident_id, ts=5000.0 + n)
+    shown = op.incident_list()
+    assert len(shown) == 20
+    assert shown[-1].incident_id == ids[-1] and shown[-1].status == "awaiting_route"
+    assert [i.incident_id for i in shown[:-1]] == ids[5:24]  # the most recently closed
+    # the snapshot gets copies, not the live records
+    shown[-1].summary = "edited"
+    assert op.incidents[ids[-1]].summary != "edited"
+
+
+class TwoStageDetector(ScriptedDetector):
+    """Adds a second anomaly (signal loss) once ``avg_cn0`` falls below 15."""
+
+    def check(self, histories, now_ts):
+        out = super().check(histories, now_ts)
+        for drone_id, rows in histories.items():
+            if rows[-1].avg_cn0 is not None and rows[-1].avg_cn0 < 15:
+                out[drone_id].anomalies.append(
+                    Anomaly(ts=now_ts, drone_id=drone_id, signal="sat_count", kind="signal_loss",
+                            score=9.0, message="lost")
+                )  # fmt: skip
+        return out
+
+
+def test_rerouted_drone_is_not_stopped_again_until_it_is_clean():
+    bus, op, commands = hold_station(StubAgent())
+    op.detector = TwoStageDetector()
+    jam(bus, op)
+    op.set_route("a", [(30.0, 50.0)], ts=21.0)
+    # still inside the disturbance on its way out: a new kind of anomaly must not stop it
+    for ts in range(21, 40):
+        feed_mode(bus, op, float(ts), cn0=10.0)
+    assert [c.action for c in commands] == ["HOLD", "REROUTE"]
+    assert [i.status for i in op.incident_list()] == ["resolved"]
+    assert op.alerts_total == 2  # the alert itself is still raised
+    # out and clean, then jammed again: auto-hold is armed again
+    for ts in range(40, 60):
+        feed_mode(bus, op, float(ts), cn0=39.5)
+    for ts in range(60, 80):
+        feed_mode(bus, op, float(ts), cn0=20.0)
+    assert [c.action for c in commands] == ["HOLD", "REROUTE", "HOLD"]
+    assert [i.status for i in op.incident_list()] == ["resolved", "awaiting_route"]

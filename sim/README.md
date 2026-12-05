@@ -14,6 +14,8 @@ cd sim
 uv sync
 
 uv run sim-web --scenario scenarios/fleet.toml        # web UI; prints its URL (port 8765, or the next free one)
+uv run sim-web --scenario scenarios/planning.toml     # drones wait at their start; draw their routes
+uv run sim-web --scenario scenarios/blank.toml        # empty map: click to place drones, then draw routes
 uv run sim --scenario scenarios/single_jammer.toml    # headless, prints telemetry
 uv run sim --scenario scenarios/spoofing.toml         # a spoofer drags a drone off course
 uv run sim --scenario scenarios/fleet.toml --csv out.csv
@@ -71,6 +73,35 @@ detect_every_s = 5
 forecaster = "timestral"  # or "naive" (no model)
 ```
 
+## Stopping a drone and asking for a new route
+
+When the operator raises a fresh alert on a drone flying its mission, it sends it `HOLD` and opens
+an incident. An agent then explains, from the drone's itinerary, its reported hold position, the
+alerts and a summary of its recent telemetry, what the problem is, where on the route it happened
+and which zone to avoid, and asks the operator for a new itinerary. The incident is `analyzing`
+until the answer arrives, then `awaiting_route`. Sending the drone a route (`REROUTE`) resolves it;
+dismissing it as a false alarm can resume the drone on its route.
+
+The agent is Mistral (chat completions, JSON mode) when `MISTRAL_API_KEY` is set in `.env` or the
+environment, otherwise a local stub, labelled as such. The call runs beside the tick loop; if it
+fails or times out the stub answers instead. Settings:
+
+```toml
+[operator]
+auto_hold = true          # stop a drone on a fresh alert and open an incident
+agent = "auto"            # auto | mistral | stub | off
+agent_model = "mistral-large-latest"   # default: $MISTRAL_MODEL, else this
+agent_timeout_s = 60
+```
+
+A drone configured with a single waypoint is parked there (`ARRIVED`) until it is sent a route;
+`scenarios/planning.toml` starts that way.
+
+Drones can also be created from the page: "Add drone", click the map where it starts, click its
+itinerary, Enter. `scenarios/blank.toml` starts with none. `sim-web` starts paused when the
+scenario has no drones or drones without an itinerary (or with `--paused`); press Play once the
+fleet is planned. Reset reloads the scenario file, so drones placed by hand are lost.
+
 ## Packages
 
 | Package | Role |
@@ -82,7 +113,7 @@ forecaster = "timestral"  # or "naive" (no model)
 | `jt-dataset` | Read-only loader for the Jammertest 2025 recordings |
 | `telemetry-store` | ClickHouse (or in-memory) store for telemetry and anomalies; `sim-db` command |
 | `detector` | Timestral forecast compared with what was observed |
-| `operator-station` | The operator: stores telemetry, runs the detector, raises alerts, sends commands |
+| `operator-station` | The operator: stores telemetry, runs the detector, raises alerts, stops drones, asks the incident agent, sends routes |
 | `runner` | Builds a simulation from a scenario file and runs the tick loop |
 | `webui` | Map of the fleet and the danger zones, with run controls |
 

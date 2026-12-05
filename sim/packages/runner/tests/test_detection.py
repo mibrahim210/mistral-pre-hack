@@ -27,6 +27,7 @@ def run(name: str):
     scenario = load_scenario(SCENARIOS / f"{name}.toml")
     scenario.operator.store = "memory"
     scenario.operator.detector = {"fallback_naive": False}
+    scenario.operator.auto_hold = False  # detection only: let the drone fly through
     sim = Simulation(scenario)
     snapshots = []
     while not sim.finished:

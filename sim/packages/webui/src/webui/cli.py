@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> None:
         "--port", type=int, default=None, help=f"default: first free port from {DEFAULT_PORT}"
     )
     p.add_argument("--speed", type=float, default=5.0, help="simulated seconds per wall second")
+    p.add_argument("--paused", action="store_true", help="start paused (default: only when "
+                   "the scenario has no drones, or drones without an itinerary)")  # fmt: skip
     p.add_argument("--fake", action="store_true", help="use the built-in fake simulation")
     p.add_argument(
         "--demo-spoofer",
@@ -53,7 +55,7 @@ def main(argv: list[str] | None = None) -> None:
         return sim
 
     try:
-        app = create_app(factory, speed=args.speed)
+        app = create_app(factory, speed=args.speed, autoplay=False if args.paused else None)
     except ConnectionError as exc:
         from runner import STORE_HINT
 
