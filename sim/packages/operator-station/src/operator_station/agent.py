@@ -25,6 +25,7 @@ import statistics
 from typing import Any, Protocol
 
 import httpx
+from opentelemetry.trace import SpanKind
 from pydantic import BaseModel, Field, ValidationError
 from sim_core import AgentAction, Anomaly, OperatorConfig, SafeZoneInfo, Telemetry, Threat
 
@@ -35,6 +36,14 @@ from .planner import (
     plan_detour,
     plan_return,
     route_is_clear,
+)
+from .tracing import (
+    AGENT_NAME,
+    agent_attributes,
+    chat_attributes,
+    record_chat_response,
+    setup_tracing,
+    tracer,
 )
 
 MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
@@ -93,7 +102,11 @@ class IncidentAgent(Protocol):
 
 
 class AgentError(RuntimeError):
-    pass
+    """``kind``: a short, low-cardinality cause, recorded as ``error.type`` on the trace."""
+
+    def __init__(self, message: str, kind: str = "_OTHER") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 # ---- telemetry summary ------------------------------------------------------
@@ -613,8 +626,11 @@ class MistralAgent:
         timeout_s: float = 60.0,
         url: str = MISTRAL_URL,
         client: httpx.Client | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.model = model
+        # None: the field is not sent and the model uses its own default (high on Mistral Large 4).
+        self.reasoning_effort = reasoning_effort
         self.name = f"mistral:{model}"
         self._key = api_key
         self._url = url
@@ -622,6 +638,29 @@ class MistralAgent:
         self._client = client
 
     def analyze(self, ctx: IncidentContext) -> AgentAnswer:
+        attributes = {
+            **agent_attributes(self.model),
+            "incident.drone_id": ctx.drone_id,
+            "incident.sim_ts": ctx.ts,
+            "incident.threat": ctx.threat,
+            "incident.anomaly_count": len(ctx.anomalies),
+        }
+        with tracer.start_as_current_span(f"invoke_agent {AGENT_NAME}",
+                                          attributes=attributes) as span:  # fmt: skip
+            try:
+                proposed, zone = self._ask(ctx)
+            except AgentError as exc:
+                span.set_attribute("error.type", exc.kind)
+                raise
+            answer = settle_answer(proposed, ctx, zone)
+            # What the model asked for, what the station kept, and whether its route survived.
+            span.set_attribute("incident.proposed_action", proposed.action)
+            span.set_attribute("incident.action", answer.action)
+            span.set_attribute("incident.route_replaced", _route_replaced(proposed, answer, ctx))
+            return answer
+
+    def _ask(self, ctx: IncidentContext) -> tuple[AgentAnswer, Circle]:
+        """The model's own answer, before the station checks it, and the zone it was told."""
         zone = _estimate_zone(ctx)
         body = {
             "model": self.model,
@@ -632,6 +671,34 @@ class MistralAgent:
                 {"role": "user", "content": incident_message(ctx, zone)},
             ],
         }
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
+        payload = self._chat(body)
+        try:
+            text = _text_of(payload["choices"][0]["message"]["content"])
+            raw = json.loads(text)
+            if not isinstance(raw, dict):
+                raise TypeError("the answer is not a JSON object")
+            raw = {k: v for k, v in raw.items() if k not in _ZONE_KEYS}  # the station's
+            raw["waypoints"] = _waypoints_of(raw.get("waypoints"))
+            answer = AgentAnswer.model_validate(raw)
+        except (ValueError, KeyError, IndexError, TypeError, ValidationError) as exc:
+            raise AgentError(f"malformed answer: {str(exc)[:200]}", "malformed_answer") from None
+        return answer, zone
+
+    def _chat(self, body: dict[str, Any]) -> Any:
+        """One chat completion, traced as a GenAI ``chat`` span. Returns the decoded reply."""
+        with tracer.start_as_current_span(f"chat {self.model}", kind=SpanKind.CLIENT,
+                                          attributes=chat_attributes(body, self._url)) as span:  # fmt: skip
+            try:
+                payload = self._post(body)
+            except AgentError as exc:
+                span.set_attribute("error.type", exc.kind)
+                raise
+            record_chat_response(span, payload)
+            return payload
+
+    def _post(self, body: dict[str, Any]) -> Any:
         headers = {"Authorization": f"Bearer {self._key}", "Accept": "application/json"}
         try:
             if self._client is not None:
@@ -640,22 +707,25 @@ class MistralAgent:
             else:
                 resp = httpx.post(self._url, json=body, headers=headers, timeout=self._timeout)
         except httpx.TimeoutException:
-            raise AgentError(f"timed out after {self._timeout:.0f}s") from None
+            raise AgentError(f"timed out after {self._timeout:.0f}s", "timeout") from None
         except httpx.HTTPError as exc:
-            raise AgentError(f"request failed: {exc}") from None
+            raise AgentError(f"request failed: {exc}", type(exc).__name__) from None
         if resp.status_code != 200:
-            raise AgentError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            raise AgentError(f"HTTP {resp.status_code}: {resp.text[:200]}", str(resp.status_code))
         try:
-            text = _text_of(resp.json()["choices"][0]["message"]["content"])
-            raw = json.loads(text)
-            if not isinstance(raw, dict):
-                raise TypeError("the answer is not a JSON object")
-            raw = {k: v for k, v in raw.items() if k not in _ZONE_KEYS}  # the station's
-            raw["waypoints"] = _waypoints_of(raw.get("waypoints"))
-            answer = AgentAnswer.model_validate(raw)
-        except (ValueError, KeyError, IndexError, TypeError, ValidationError) as exc:
-            raise AgentError(f"malformed answer: {str(exc)[:200]}") from None
-        return settle_answer(answer, ctx, zone)
+            return resp.json()
+        except ValueError as exc:
+            raise AgentError(f"malformed answer: {str(exc)[:200]}", "malformed_answer") from None
+
+
+def _route_replaced(proposed: AgentAnswer, settled: AgentAnswer, ctx: IncidentContext) -> bool:
+    """Whether the route the drone would fly is the station's rather than the model's."""
+    if not settled.waypoints:
+        return False  # a hold: no route flown
+    route = [tuple(p) for p in proposed.waypoints or []]
+    if route and math.dist(route[0], (ctx.hold_x, ctx.hold_y)) < 1.0:
+        route = route[1:]  # settle_answer drops a repeated hold position
+    return settled.action != proposed.action or [tuple(p) for p in settled.waypoints] != route
 
 
 _ZONE_KEYS = ("avoid_x", "avoid_y", "avoid_radius_m")
@@ -776,8 +846,8 @@ def make_agent(config: OperatorConfig) -> IncidentAgent | None:
     """The agent ``config.agent`` asks for; None for ``"off"``.
 
     ``auto`` and ``mistral`` read ``MISTRAL_API_KEY`` (and ``MISTRAL_MODEL`` when
-    ``agent_model`` is not set) from the environment or ``sim/.env``. ``mistral`` without a key
-    raises.
+    ``agent_model`` is not set, ``MISTRAL_REASONING_EFFORT`` when ``agent_reasoning_effort`` is
+    not set) from the environment or ``sim/.env``. ``mistral`` without a key raises.
     """
     if config.agent == "off":
         return None
@@ -786,10 +856,18 @@ def make_agent(config: OperatorConfig) -> IncidentAgent | None:
     from telemetry_store import load_env
 
     load_env()
+    setup_tracing()  # after load_env: the OTEL_* settings may live in sim/.env
     key = os.environ.get("MISTRAL_API_KEY", "").strip()
     if not key:
         if config.agent == "mistral":
             raise RuntimeError("agent = 'mistral' needs MISTRAL_API_KEY (in sim/.env or the env)")
         return StubAgent()
     model = config.agent_model or os.environ.get("MISTRAL_MODEL", "").strip() or DEFAULT_MODEL
-    return MistralAgent(key, model=model, timeout_s=config.agent_timeout_s)
+    effort = (
+        config.agent_reasoning_effort
+        or os.environ.get("MISTRAL_REASONING_EFFORT", "").strip()
+        or None
+    )
+    return MistralAgent(
+        key, model=model, timeout_s=config.agent_timeout_s, reasoning_effort=effort
+    )

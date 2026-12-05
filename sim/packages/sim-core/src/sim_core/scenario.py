@@ -104,8 +104,11 @@ class OperatorConfig(BaseModel):
     # who explains an incident. "auto": Mistral when MISTRAL_API_KEY is set, else "stub"
     # (a local, deterministic explanation); "off": no explanation
     agent: Literal["auto", "mistral", "stub", "off"] = "auto"
-    agent_model: str | None = None  # None: $MISTRAL_MODEL, else "mistral-large-latest"
+    agent_model: str | None = None  # None: $MISTRAL_MODEL, else "mistral-medium-latest"
     agent_timeout_s: float = 60.0  # per Mistral call; on timeout the stub answers instead
+    # How hard the model thinks before answering ("low", "medium", "high" on Mistral Large 4;
+    # "none" or "high" on Small and Medium). None: $MISTRAL_REASONING_EFFORT, else not sent.
+    agent_reasoning_effort: str | None = None
     # "propose": the agent's action waits for the operator to accept it; "execute": a proposed
     # route (new trajectory or return to a safe zone) is sent to the drone as soon as it lands
     agent_autonomy: Literal["propose", "execute"] = "propose"

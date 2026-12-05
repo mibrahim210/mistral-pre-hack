@@ -81,8 +81,9 @@ at reported position (x, y)", followed by its old trajectory, the safe zones, th
 alerts and a summary of its recent telemetry. The briefing also states the station's own estimate
 of the interference zone, a circle worked out from where degradation began and where the drone
 was stopped: "The station estimates the interference zone as a circle of radius R m centred on
-(x, y)". The agent explains what the problem is and where on the route it happened, and decides
-one of three actions:
+(x, y)", and the clear routes the station's planner finds around it for each option. The agent
+explains what the problem is and where on the route it happened, and decides one of three
+actions:
 
 | Action | What it proposes |
 |---|---|
@@ -125,6 +126,8 @@ agent = "auto"            # auto | mistral | stub | off
 agent_model = "mistral-medium-latest"  # default: $MISTRAL_MODEL, else this (answers in
                                        # seconds; reasoning models take over a minute)
 agent_timeout_s = 60
+agent_reasoning_effort = "low"  # default: $MISTRAL_REASONING_EFFORT, else not sent (the model's
+                                # own default). Large 4 takes low | medium | high
 agent_autonomy = "propose"   # propose: the operator accepts | execute: applied at once
 ```
 

@@ -460,9 +460,15 @@ def test_make_agent_picks_by_config_and_key(monkeypatch):
         make_agent(OperatorConfig(agent="mistral"))
     monkeypatch.setenv("MISTRAL_API_KEY", "sk-x")
     monkeypatch.setenv("MISTRAL_MODEL", "mistral-large-4-0")
+    monkeypatch.setenv("MISTRAL_REASONING_EFFORT", "")  # empty, so a local .env cannot fill it
     agent = make_agent(OperatorConfig(agent="auto"))
     assert isinstance(agent, MistralAgent) and agent.name == "mistral:mistral-large-4-0"
     agent = make_agent(OperatorConfig(agent="auto", agent_model="other"))
     assert agent.name == "mistral:other"
+    assert agent.reasoning_effort is None
+    monkeypatch.setenv("MISTRAL_REASONING_EFFORT", "low")
+    assert make_agent(OperatorConfig(agent="auto")).reasoning_effort == "low"
+    agent = make_agent(OperatorConfig(agent="auto", agent_reasoning_effort="medium"))
+    assert agent.reasoning_effort == "medium"
     monkeypatch.setenv("MISTRAL_MODEL", "")  # empty, so a local .env cannot fill it
     assert make_agent(OperatorConfig(agent="mistral")).name == "mistral:mistral-medium-latest"

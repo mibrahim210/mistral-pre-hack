@@ -1,0 +1,35 @@
+# OpenTelemetry Collector: receives the incident agent's traces over OTLP and writes them to
+# ClickHouse (table `otel_traces`, created on first start). See otel/README.md.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch:
+    timeout: 2s
+
+exporters:
+  clickhouse:
+    # ClickHouse Cloud over HTTPS, e.g. https://abc123.eu-west-1.aws.clickhouse.cloud:8443
+    # (otel/run-collector.sh builds it from CLICKHOUSE_HOST and CLICKHOUSE_PORT).
+    endpoint: ${env:CLICKHOUSE_ENDPOINT}
+    username: ${env:CLICKHOUSE_USER:-default}
+    password: ${env:CLICKHOUSE_PASSWORD}
+    database: ${env:CLICKHOUSE_DATABASE:-default}
+    create_schema: true
+    traces_table_name: otel_traces
+    ttl: 720h
+    timeout: 10s
+    retry_on_failure:
+      enabled: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [clickhouse]
