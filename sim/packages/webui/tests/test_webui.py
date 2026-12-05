@@ -224,10 +224,14 @@ def test_page_has_new_elements(client):
         'id="store"',
         'id="chart-signal"',
         "Spoofer zone",
+        'id="btn-add-spoofer"',
+        'id="btn-add-jammer"',
+        'id="add-radius"',
     ):
         assert needle in html
     js = client.get("/static/app.js").text
     assert "Waiting for a forecast" in js and "Jamming suspected" in js
+    assert '"/api/spoofers"' in js and '"/api/jammers"' in js
 
 
 # ---- routes and incidents ---------------------------------------------------

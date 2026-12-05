@@ -10,7 +10,8 @@
   let status = { playing: false, speed: 5, finished: false, name: "" };
   let selected = null;
   let view = null;         // last map transform: { ox, oy, mw, mh, scale, wm, hm }
-  let adding = false;      // add-drone mode: the next map click places a drone
+  let adding = false;      // false | "drone" | "jammer" | "spoofer": the next map click places one
+  let addCursor = null;    // map point under the cursor while placing a jammer or spoofer
   let addBusy = false;
   let pendingDraw = null;  // id of a drone just placed: draw its itinerary once it is in a snapshot
   let drawing = null;      // itinerary draw mode: { id, pts: [[x, y]...], cursor: [x, y]|null, busy }
@@ -341,6 +342,15 @@
       for (const v of snap.drones) drawDrone(v, X, Y);
       for (const inc of openIncidents()) drawHoldMarker(inc, X, Y);
       if (drawing) drawDraft(X, Y);
+      if (adding === "spoofer" && addCursor) {
+        const g = { x: addCursor[0], y: addCursor[1], radius_m: zoneRadius(), active: true };
+        ctx.globalAlpha = 0.6; drawSpooferZone(g, X, Y, scale); ctx.globalAlpha = 1;
+      }
+      if (adding === "jammer" && addCursor) { // deny zone only: the server derives the degraded ring
+        ctx.globalAlpha = 0.6; ctx.lineWidth = 2; ctx.fillStyle = css["deny-fill"]; ctx.strokeStyle = css.deny;
+        ctx.beginPath(); ctx.arc(X(addCursor[0]), Y(addCursor[1]), zoneRadius() * scale, 0, 2 * Math.PI);
+        ctx.fill(); ctx.stroke(); ctx.globalAlpha = 1;
+      }
       for (const j of snap.jammers) drawJammerMarker(j, X, Y);
       for (const s of snap.spoofers || []) drawSpooferMarker(s, X, Y);
     } else {
@@ -747,15 +757,15 @@
   }
 
   // -- draw mode state
-  function startAdd() {
+  function startAdd(kind) {
     if (drawing) return;
-    adding = true; pendingDraw = null;
+    adding = kind; addCursor = null; pendingDraw = null;
     setDrawError("");
     canvas.style.cursor = "crosshair";
     refreshSelection();
   }
   function stopAdd() {
-    adding = false;
+    adding = false; addCursor = null;
     if (!drawing) canvas.style.cursor = "";
     refreshSelection();
   }
@@ -771,6 +781,37 @@
     const id = res.data && res.data.drone_id;
     // go straight on to its itinerary; the snapshot carrying the drone may not be here yet
     if (id && droneById(id)) startDraw(id); else { pendingDraw = id; refreshSelection(); }
+  }
+  const zoneRadius = () => Math.min(5000, Math.max(50, Number($("add-radius").value) || 600));
+  const freeId = (prefix, ids) => {
+    const used = new Set(ids);
+    let n = 1;
+    while (used.has(prefix + n)) n++;
+    return prefix + n;
+  };
+  async function placeJammer(p) {
+    if (addBusy) return;
+    addBusy = true;
+    // exponent 4, as in the scenario files: the degraded ring stays close to the deny zone
+    const res = await postJson("/api/jammers", {
+      id: freeId("jam-", ((snap && snap.jammers) || []).map((j) => j.jammer_id)),
+      x: Math.round(p[0] * 10) / 10, y: Math.round(p[1] * 10) / 10,
+      deny_radius_m: zoneRadius(), path_loss_exponent: 4, start_s: snap ? snap.ts : 0 });
+    addBusy = false;
+    if (!res.ok) { setDrawError(res.error); return; }
+    stopAdd();
+  }
+  async function placeSpoofer(p) {
+    if (addBusy) return;
+    addBusy = true;
+    const pull = Number($("add-pull").value);
+    const res = await postJson("/api/spoofers", {
+      id: freeId("spoof-", ((snap && snap.spoofers) || []).map((s) => s.spoofer_id)), x: Math.round(p[0] * 10) / 10, y: Math.round(p[1] * 10) / 10,
+      radius_m: zoneRadius(), offset_x_m: 0, offset_y_m: Number.isFinite(pull) ? pull : 300,
+      start_s: snap ? snap.ts : 0 });
+    addBusy = false;
+    if (!res.ok) { setDrawError(res.error); return; }
+    stopAdd();
   }
   function startDraw(id) {
     const v = droneById(id);
@@ -839,7 +880,7 @@
     if (adding) {
       e.preventDefault();
       const p = mapPoint(e);
-      if (p) placeDrone(p);
+      if (p) (adding === "spoofer" ? placeSpoofer : adding === "jammer" ? placeJammer : placeDrone)(p);
       return;
     }
     if (!drawing) return;
@@ -851,10 +892,14 @@
   });
   canvas.addEventListener("dblclick", (e) => { if (drawing) { e.preventDefault(); sendRoute(); } });
   canvas.addEventListener("mousemove", (e) => {
+    if (adding === "spoofer" || adding === "jammer") { addCursor = mapPoint(e); draw(); return; }
     if (!drawing) return;
     drawing.cursor = mapPoint(e); draw();
   });
-  canvas.addEventListener("mouseleave", () => { if (drawing) { drawing.cursor = null; draw(); } });
+  canvas.addEventListener("mouseleave", () => {
+    if (addCursor) { addCursor = null; draw(); }
+    if (drawing) { drawing.cursor = null; draw(); }
+  });
   document.addEventListener("keydown", (e) => {
     if (adding && e.key === "Escape") { e.preventDefault(); stopAdd(); return; }
     if (!drawing) return;
@@ -868,22 +913,40 @@
   $("btn-draw-undo").addEventListener("click", undoPoint);
   $("btn-draw-send").addEventListener("click", sendRoute);
   $("btn-draw-cancel").addEventListener("click", stopDraw);
-  $("btn-add-drone").addEventListener("click", startAdd);
+  $("btn-add-drone").addEventListener("click", () => startAdd("drone"));
+  $("btn-add-spoofer").addEventListener("click", () => startAdd("spoofer"));
+  $("btn-add-jammer").addEventListener("click", () => startAdd("jammer"));
+  $("add-radius").addEventListener("input", draw);
   $("btn-add-cancel").addEventListener("click", stopAdd);
 
   function updateDrawBar() {
     const on = !!drawing;
     $("btn-draw-undo").hidden = !on; $("btn-draw-send").hidden = !on; $("btn-draw-cancel").hidden = !on;
     const start = $("btn-draw-start");
-    start.hidden = on || adding;
-    $("btn-add-drone").hidden = on || adding;
+    start.hidden = on || !!adding;
+    $("btn-add-drone").hidden = on || !!adding;
+    $("btn-add-spoofer").hidden = on || !!adding;
+    $("btn-add-jammer").hidden = on || !!adding;
     $("btn-add-cancel").hidden = !adding;
-    $("add-speed-wrap").hidden = !adding;
+    $("add-speed-wrap").hidden = adding !== "drone";
+    $("add-radius-wrap").hidden = adding !== "spoofer" && adding !== "jammer";
+    $("add-radius-label").textContent = adding === "jammer" ? "Deny radius" : "Radius";
+    $("add-pull-wrap").hidden = adding !== "spoofer";
     const sv = selected && droneById(selected);
     start.disabled = !sv || isGone(sv);
     start.textContent = sv ? "Draw itinerary: " + selected : "Draw itinerary";
     const hint = $("draw-hint");
-    $("draw-bar").classList.toggle("active", on || adding);
+    $("draw-bar").classList.toggle("active", on || !!adding);
+    if (adding === "jammer") {
+      hint.classList.remove("warn");
+      hint.textContent = "Adding a jammer: set the radius inside which the signal is lost, then click the map. Esc cancels.";
+      return;
+    }
+    if (adding === "spoofer") {
+      hint.classList.remove("warn");
+      hint.textContent = "Adding a spoofer: set its radius and how far north it pulls the reported position (negative: south), then click the map. Esc cancels.";
+      return;
+    }
     if (adding) {
       hint.classList.remove("warn");
       hint.textContent = "Adding a drone: click the map where it starts, then click its itinerary. Esc cancels.";

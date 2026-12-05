@@ -102,6 +102,10 @@ itinerary, Enter. `scenarios/blank.toml` starts with none. `sim-web` starts paus
 scenario has no drones or drones without an itinerary (or with `--paused`); press Play once the
 fleet is planned. Reset reloads the scenario file, so drones placed by hand are lost.
 
+Jammers and spoofers can be placed the same way. "Add jammer": set the deny radius, click the map.
+"Add spoofer": set the radius and how far north the reported position is pulled, click the map.
+Either is active from that moment and is also lost on Reset.
+
 ## Packages
 
 | Package | Role |

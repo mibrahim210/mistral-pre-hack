@@ -37,7 +37,13 @@
         <span class="draw-btns">
           <label id="add-speed-wrap" class="add-speed" hidden>Speed
             <input id="add-speed" type="number" min="1" max="60" step="1" value="15"> m/s</label>
+          <label id="add-radius-wrap" class="add-speed" hidden><span id="add-radius-label">Radius</span>
+            <input id="add-radius" type="number" min="50" max="5000" step="50" value="600"> m</label>
+          <label id="add-pull-wrap" class="add-speed" hidden>Pull north
+            <input id="add-pull" type="number" min="-2000" max="2000" step="50" value="300"> m</label>
           <button id="btn-add-drone" type="button">Add drone</button>
+          <button id="btn-add-jammer" type="button">Add jammer</button>
+          <button id="btn-add-spoofer" type="button">Add spoofer</button>
           <button id="btn-add-cancel" type="button" hidden>Cancel</button>
           <button id="btn-draw-start" type="button">Draw itinerary</button>
           <button id="btn-draw-undo" type="button" hidden>Undo</button>
