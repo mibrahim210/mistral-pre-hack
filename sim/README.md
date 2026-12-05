@@ -15,6 +15,7 @@ uv sync
 
 uv run sim-web --scenario scenarios/fleet.toml        # web UI; prints its URL (port 8765, or the next free one)
 uv run sim --scenario scenarios/single_jammer.toml    # headless, prints telemetry
+uv run sim --scenario scenarios/spoofing.toml         # a spoofer drags a drone off course
 uv run sim --scenario scenarios/fleet.toml --csv out.csv
 uv run drone --route packages/drone/examples/route.toml   # one drone, nothing else
 uv run pytest
@@ -28,6 +29,48 @@ export JT_DATASET_ROOT=/path/to/data/Static
 uv run sim --scenario scenarios/static_1_4_6.toml
 ```
 
+## Storing telemetry in ClickHouse
+
+The operator writes every telemetry message (estimated position as x/y and latitude/longitude,
+fix, signal strength, per-satellite detail) to a store, then reads it back to run detection.
+Without configuration the store is in memory. To use ClickHouse Cloud:
+
+```bash
+cp .env.example .env        # then fill in CLICKHOUSE_HOST and CLICKHOUSE_PASSWORD
+uv run sim-db check         # connects and prints the server version
+uv run sim-db init          # creates drone_telemetry, drone_sat_obs, drone_anomalies
+uv run sim-db tail          # latest rows and anomalies of the latest run
+```
+
+`.env` is git-ignored. If the service cannot be reached the run stops with an explanation; set
+`SIM_FORCE_MEMORY_STORE=1` to run in memory anyway. Schema and example queries:
+[packages/telemetry-store/README.md](packages/telemetry-store/README.md).
+
+## Detecting jamming and spoofing
+
+Every 5 simulated seconds the operator reads each drone's recent telemetry back from the store
+and asks the Timestral forecasting model what the last 32 seconds should have looked like, given
+the 256 seconds before. An observation that stays outside the forecast band raises an alert:
+
+| What is seen | Alert |
+|---|---|
+| Signal strength well below the forecast, satellites dropping | `jamming_suspected` |
+| No satellites where 22 were forecast | `signal_loss` |
+| Signal stronger than forecast, or all satellites suspiciously alike | `spoofing_suspected` |
+
+The model is loaded from `$TIMESTRAL_MODEL`, else a `models/Timestral-5M` folder above the working
+directory, else Hugging Face. Method, evaluation on the real recordings and known weaknesses:
+[packages/detector/README.md](packages/detector/README.md). Settings go in the scenario file:
+
+```toml
+[operator]
+store = "auto"            # auto | memory | clickhouse
+detect = true
+detect_every_s = 5
+[operator.detector]
+forecaster = "timestral"  # or "naive" (no model)
+```
+
 ## Packages
 
 | Package | Role |
@@ -35,9 +78,11 @@ uv run sim --scenario scenarios/static_1_4_6.toml
 | `sim-core` | The contract: messages, bus, clock, jamming physics, scenario file models |
 | `drone` | Standalone 2D drone. Depends on `sim-core` only |
 | `gnss-sim` | Clean signal from a synthetic or dataset source, corrupted by interference |
-| `jammer-sim` | Jammers and their danger zones; interference per drone from its distance |
+| `jammer-sim` | Jammers and spoofers; interference per drone from its distance |
 | `jt-dataset` | Read-only loader for the Jammertest 2025 recordings |
-| `operator-stub` | Receives telemetry, sends commands |
+| `telemetry-store` | ClickHouse (or in-memory) store for telemetry and anomalies; `sim-db` command |
+| `detector` | Timestral forecast compared with what was observed |
+| `operator-station` | The operator: stores telemetry, runs the detector, raises alerts, sends commands |
 | `runner` | Builds a simulation from a scenario file and runs the tick loop |
 | `webui` | Map of the fleet and the danger zones, with run controls |
 
@@ -47,6 +92,7 @@ uv run sim --scenario scenarios/static_1_4_6.toml
 2. The jammer simulator computes the jammer-to-signal ratio at each drone.
 3. The GNSS simulator corrupts each drone's clean signal and publishes what its receiver sees.
 4. Each drone updates its position estimate and sends telemetry to the operator.
+5. The operator stores the telemetry and, every few seconds, checks it against a forecast.
 
 The drone steers from its *estimated* position. With a good fix it stays on route; inside a
 danger zone it dead-reckons and drifts.

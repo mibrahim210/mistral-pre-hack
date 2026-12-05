@@ -9,8 +9,9 @@ dependencies = [
     "gnss-sim",
     "jammer-sim",
     "drone",
-    "operator-stub",
     "operator-station",
+    "telemetry-store",
+    "detector",
 ]
 
 [project.scripts]
@@ -22,8 +23,9 @@ jt-dataset = { workspace = true }
 gnss-sim = { workspace = true }
 jammer-sim = { workspace = true }
 drone = { workspace = true }
-operator-stub = { workspace = true }
 operator-station = { workspace = true }
+telemetry-store = { workspace = true }
+detector = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.9,<0.10"]

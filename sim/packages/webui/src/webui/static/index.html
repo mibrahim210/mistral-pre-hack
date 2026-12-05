@@ -12,6 +12,7 @@
     <h1 id="scenario">Scenario</h1>
     <span id="clock" class="mono">00:00</span>
     <span id="conn" class="pill pill-critical">connecting</span>
+    <span id="store" class="pill pill-muted" hidden title="Where the operator keeps telemetry"></span>
   </div>
   <div class="controls">
     <button id="btn-play" type="button">Play</button>
@@ -28,27 +29,50 @@
   </div>
 </header>
 <main class="layout">
-  <section class="map-wrap">
-    <div class="canvas-box"><canvas id="map" aria-label="Map of drones and jamming zones"></canvas></div>
-    <div class="legend" aria-label="Legend">
-      <span><i class="sw sw-deny"></i>Deny zone</span>
-      <span><i class="sw sw-degrade"></i>Degraded zone</span>
-      <span><i class="sw sw-true"></i>True position</span>
-      <span><i class="sw sw-est"></i>Estimated position</span>
-    </div>
-  </section>
-  <aside class="fleet">
-    <h2>Fleet</h2>
-    <div class="table-scroll">
-      <table id="fleet">
-        <thead><tr>
-          <th>Drone</th><th>Mode</th><th>Fix</th><th class="num">Sats</th>
-          <th class="num">C/N0</th><th class="num">Err (m)</th><th class="num">J/S</th><th></th>
-        </tr></thead>
-        <tbody id="fleet-body"><tr><td colspan="8" class="muted">Waiting for data</td></tr></tbody>
-      </table>
-    </div>
-  </aside>
+  <div class="left">
+    <section class="map-wrap panel">
+      <div class="canvas-box"><canvas id="map" aria-label="Map of drones, jamming zones and spoofer zones"></canvas></div>
+      <div class="legend" aria-label="Legend">
+        <span><i class="sw sw-deny"></i>Jammer deny zone</span>
+        <span><i class="sw sw-degrade"></i>Degraded zone</span>
+        <span><i class="sw sw-spoof"></i>Spoofer zone</span>
+        <span><i class="sw sw-true"></i>True position</span>
+        <span><i class="sw sw-est"></i>Estimated position</span>
+        <span><i class="sw sw-alert"></i>Anomaly raised</span>
+      </div>
+    </section>
+    <section class="chart-wrap panel" id="chart-panel">
+      <div class="chart-head">
+        <h2 id="chart-title">Forecast versus observed</h2>
+        <label class="speed">Signal
+          <select id="chart-signal" aria-label="Signal to chart"></select>
+        </label>
+      </div>
+      <div class="chart-box"><canvas id="chart" aria-label="Observed signal against its forecast band"></canvas></div>
+      <div class="legend" aria-label="Chart legend">
+        <span><i class="sw sw-line"></i>Observed</span>
+        <span><i class="sw sw-band"></i>Forecast band (median line)</span>
+      </div>
+    </section>
+  </div>
+  <div class="side">
+    <aside class="fleet panel">
+      <h2>Fleet</h2>
+      <div class="table-scroll">
+        <table id="fleet">
+          <thead><tr>
+            <th>Drone</th><th>Mode</th><th>Fix</th><th>Alert</th><th class="num">Sats</th>
+            <th class="num">C/N0</th><th class="num">Err (m)</th><th class="num">J/S</th><th></th>
+          </tr></thead>
+          <tbody id="fleet-body"><tr><td colspan="9" class="muted">Waiting for data</td></tr></tbody>
+        </table>
+      </div>
+    </aside>
+    <section class="alerts panel" id="alerts-panel">
+      <h2>Alert log</h2>
+      <ul id="alert-log" class="alert-log"><li class="empty muted">No alerts</li></ul>
+    </section>
+  </div>
 </main>
 <script src="/static/app.js"></script>
 </body>

@@ -6,6 +6,7 @@ from . import physics
 from .bus import Bus, Handler, InProcessBus, Topics
 from .messages import (
     Anomaly,
+    AnomalyKind,
     BandInterference,
     Command,
     DroneState,
@@ -59,6 +60,7 @@ class SignalSource(Protocol):
 
 __all__ = [
     "Anomaly",
+    "AnomalyKind",
     "BandInterference",
     "Bus",
     "Command",

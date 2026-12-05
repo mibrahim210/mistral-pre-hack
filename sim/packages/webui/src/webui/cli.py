@@ -30,6 +30,11 @@ def main(argv: list[str] | None = None) -> None:
     )
     p.add_argument("--speed", type=float, default=5.0, help="simulated seconds per wall second")
     p.add_argument("--fake", action="store_true", help="use the built-in fake simulation")
+    p.add_argument(
+        "--demo-spoofer",
+        action="store_true",
+        help="with --fake: add a spoofer on the first drone's route (and a jammer if none)",
+    )
     args = p.parse_args(argv)
 
     if args.fake:
@@ -38,7 +43,21 @@ def main(argv: list[str] | None = None) -> None:
         from runner import Simulation as Sim  # lazy: needs the other packages implemented
 
     path = args.scenario
-    app = create_app(lambda: Sim.from_file(path), speed=args.speed)
+
+    def factory():
+        sim = Sim.from_file(path)
+        if args.demo_spoofer and args.fake:
+            from .fake import add_demo_spoofer
+
+            add_demo_spoofer(sim)
+        return sim
+
+    try:
+        app = create_app(factory, speed=args.speed)
+    except ConnectionError as exc:
+        from runner import STORE_HINT
+
+        raise SystemExit(f"{exc}\n{STORE_HINT}") from None
     port = args.port if args.port is not None else free_port(args.host, DEFAULT_PORT)
     print(f"Fleet view: http://{args.host}:{port}/", flush=True)
     uvicorn.run(app, host=args.host, port=port, log_level="info")

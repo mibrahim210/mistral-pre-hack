@@ -5,11 +5,18 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import logging
 import sys
 
 from sim_core import physics
 
 from .simulation import Simulation
+
+STORE_HINT = (
+    "The ClickHouse service in .env could not be reached. Check the host and password, that the "
+    "service is running, and that your IP address is allowed in its IP access list "
+    "(`uv run sim-db check`). To run without it: SIM_FORCE_MEMORY_STORE=1."
+)
 
 FIELDS = [
     "ts", "drone_id", "mode", "true_x", "true_y", "est_x", "est_y", "pos_error_m",
@@ -49,7 +56,13 @@ def main() -> None:
     parser.add_argument("--every", type=int, default=10, help="print every N ticks")
     args = parser.parse_args()
 
-    sim = Simulation.from_file(args.scenario)
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    try:
+        sim = Simulation.from_file(args.scenario)
+    except ConnectionError as exc:
+        raise SystemExit(f"{exc}\n{STORE_HINT}") from None
+    run = sim.operator.run
+    print(f"run {run.run_id}: telemetry store = {sim.operator.store.kind}", file=sys.stderr)
     ticks = 0
     with contextlib.ExitStack() as stack:
         writer = None
@@ -70,4 +83,9 @@ def main() -> None:
                         f"sats={row['sat_count']} cn0={row['avg_cn0']} J/S={row['j_s_db']}"
                     )
             ticks += 1
-    print(f"done: {ticks} ticks, {sim.operator.received} telemetry messages", file=sys.stderr)
+    sim.close()
+    print(
+        f"done: {ticks} ticks, {sim.operator.stored} telemetry rows stored in "
+        f"{sim.operator.store.kind}, {sim.operator.alerts_total} alerts",
+        file=sys.stderr,
+    )

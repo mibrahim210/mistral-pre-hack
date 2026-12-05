@@ -1,4 +1,9 @@
-"""GNSS Sim: clean signal from a source, corrupted by the Jammer Sim's interference."""
+"""GNSS Sim: clean signal from a source, corrupted by the Jammer Sim's interference.
+
+Order of corruption for one satellite: spoofing first (the receiver's signal is blended
+towards the fake level), then jamming on top (it raises the noise for fake signals too), then
+the tracking threshold and re-acquisition logic.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +19,7 @@ from sim_core import (
     Interference,
     SatObs,
     SignalSource,
+    SpoofEffect,
     Topics,
     physics,
 )
@@ -30,8 +36,17 @@ NOMINAL_SATS_FOR_NOISE = 8  # at or above this many tracked satellites: no infla
 CN0_DEADBAND_DB = 3.0  # mean C/N0 may sit this far below the clean mean before inflation
 MAX_NOISE_FACTOR = 5.0
 
+# Spoofing (see GnssSim._spoofed_cn0). Every fake signal comes from one transmitter at one
+# power, so at full capture the satellites differ only by this small jitter (std, dB).
+SPOOF_JITTER_DB = 0.1
+# A satellite the source marks untracked (not visible, or no real signal) is still broadcast by
+# the spoofer: once capture reaches this level it is tracked at the fake level (no blend, there
+# is no real signal to blend with). Below it, it stays untracked.
+SPOOF_TAKEOVER_CAPTURE = 0.5
+
 _SALT_REACQ = 11
 _SALT_POS = 12
+_SALT_SPOOF = 13
 _TS_EPS = 1e-9
 
 
@@ -95,6 +110,29 @@ class GnssSim:
                 out[band] = combined
         return out
 
+    def _spoof(self, drone_id: str, ts: float) -> SpoofEffect | None:
+        """The spoofer's hold for this tick, or None (also None when capture is 0)."""
+        inter = self._interference.get(drone_id)
+        if inter is None or abs(inter.ts - ts) > _TS_EPS or inter.spoof is None:
+            return None
+        return inter.spoof if inter.spoof.capture > 0.0 else None
+
+    def _spoofed_cn0(
+        self, spoof: SpoofEffect, drone_id: str, obs: SatObs, ts: float
+    ) -> float | None:
+        """Pre-jamming C/N0 of one satellite under spoofing, or None if it stays untracked.
+
+        cn0 = (1 - capture) * clean + capture * (spoof.cn0_dbhz + jitter), with jitter
+        N(0, SPOOF_JITTER_DB) seeded per (seed, drone, sat, ts). A satellite the source marks
+        untracked is tracked at the fake level once capture >= SPOOF_TAKEOVER_CAPTURE.
+        """
+        g = rng(self._seed, _SALT_SPOOF, key(drone_id), key(obs.sat_id), round(ts * 1000))
+        fake = spoof.cn0_dbhz + float(g.normal(0.0, SPOOF_JITTER_DB))
+        c = min(1.0, max(0.0, spoof.capture))
+        if not obs.tracked or obs.cn0_dbhz is None:
+            return fake if c >= SPOOF_TAKEOVER_CAPTURE else None
+        return (1.0 - c) * obs.cn0_dbhz + c * fake
+
     def _track(self, drone_id: str, sat_id: str, cn0_eff: float, ts: float) -> bool:
         """Update tracking state; True if the satellite is tracked this second."""
         st = self._tracks.setdefault((drone_id, sat_id), _Track())
@@ -131,13 +169,17 @@ class GnssSim:
     def _epoch(self, state: DroneState, ts: float) -> GnssEpoch:
         drone_id = state.drone_id
         js = self._band_js(drone_id, ts)
+        spoof = self._spoof(drone_id, ts)
         sats: list[SatObs] = []
         tracked_cn0: list[float] = []
         for obs in self._source.clean_sats(drone_id, ts):
-            if not obs.tracked or obs.cn0_dbhz is None:
+            pre = obs.cn0_dbhz if obs.tracked else None
+            if spoof is not None:
+                pre = self._spoofed_cn0(spoof, drone_id, obs, ts)
+            if pre is None:
                 sats.append(obs.model_copy(update={"tracked": False, "cn0_dbhz": None}))
                 continue
-            cn0 = physics.effective_cn0(obs.cn0_dbhz, js.get(obs.band))
+            cn0 = physics.effective_cn0(pre, js.get(obs.band))
             if self._track(drone_id, obs.sat_id, cn0, ts):
                 sats.append(obs.model_copy(update={"cn0_dbhz": cn0, "tracked": True}))
                 tracked_cn0.append(cn0)
@@ -147,16 +189,18 @@ class GnssSim:
         n = len(tracked_cn0)
         if n < self._config.min_sats_for_fix or n == 0:
             return GnssEpoch(ts=ts, drone_id=drone_id, sats=sats, fix_valid=False)
+        # Under spoofing the fake signals are clean and strong: the mean C/N0 sits above the
+        # clean mean and every satellite is tracked, so _pos_sigma gives the nominal noise.
+        # Only jamming on top can inflate it.
         sigma = self._pos_sigma(n, sum(tracked_cn0) / n)
         noise = rng(self._seed, _SALT_POS, key(drone_id), round(ts * 1000)).normal(0.0, sigma, 2)
-        return GnssEpoch(
-            ts=ts,
-            drone_id=drone_id,
-            sats=sats,
-            fix_valid=True,
-            x=state.x + float(noise[0]),
-            y=state.y + float(noise[1]),
-        )
+        x = state.x + float(noise[0])
+        y = state.y + float(noise[1])
+        if spoof is not None:
+            c = min(1.0, max(0.0, spoof.capture))
+            x += c * spoof.offset_x
+            y += c * spoof.offset_y
+        return GnssEpoch(ts=ts, drone_id=drone_id, sats=sats, fix_valid=True, x=x, y=y)
 
     def step(self, ts: float) -> list[GnssEpoch]:
         """For every drone whose state for ``ts`` was seen: build, publish and return an epoch."""

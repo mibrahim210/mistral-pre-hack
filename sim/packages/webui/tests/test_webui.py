@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sim_core import JammerConfig, Scenario, WorldSnapshot, load_scenario
+from sim_core import JammerConfig, Scenario, SpooferConfig, WorldSnapshot, load_scenario
 from webui.app import create_app
 from webui.fake import FakeSimulation
 
@@ -158,3 +158,71 @@ def test_fake_commands_and_finish():
     with pytest.raises(KeyError):
         sim.send_command("zzz", "HOLD")
     assert not sim.finished
+
+
+# ---- spoofers, forecasts, anomalies, alerts -------------------------------
+def spoof_scenario() -> Scenario:
+    sc = scenario()
+    sc.drones = sc.drones[:1]  # alpha flies east along y=2000 at 15 m/s
+    sc.spoofers = [SpooferConfig(id="sp", x=600, y=2000, radius_m=400, offset_y_m=300, drift_mps=6)]
+    return sc
+
+
+def test_spoofer_lifecycle(client):
+    cfg = {"id": "sp-new", "x": 100, "y": 100, "radius_m": 250}
+    assert client.post("/api/spoofers", json=cfg).status_code == 201
+    got = snap(client)["data"]["spoofers"]
+    assert [s["spoofer_id"] for s in got] == ["sp-new"] and got[0]["radius_m"] == 250
+    assert client.post("/api/spoofers", json=cfg).status_code == 409
+    assert client.post("/api/spoofers", json={"id": "bad"}).status_code == 422
+    assert client.delete("/api/spoofers/sp-new").status_code == 200
+    assert snap(client)["data"]["spoofers"] == []
+    assert client.delete("/api/spoofers/sp-new").status_code == 404
+
+
+def test_fake_spoofing_forecasts_anomalies_alerts():
+    sim = FakeSimulation(spoof_scenario())
+    last = None
+    for _ in range(40):
+        last = WorldSnapshot.model_validate(sim.step().model_dump(mode="json"))
+    assert last.store == "memory"
+    assert [s.spoofer_id for s in last.spoofers] == ["sp"]
+    v = last.drones[0]
+    t = v.telemetry
+    # captured: the position walks away while the fix stays valid and the signal looks too clean
+    assert v.interference.spoof is not None and v.interference.spoof.spoofer_id == "sp"
+    assert t.fix_valid and t.cn0_std < 1.0 and t.avg_cn0 > 41
+    assert ((t.x - v.state.x) ** 2 + (t.y - v.state.y) ** 2) ** 0.5 > 50
+    assert {f.signal for f in v.forecasts} == {"avg_cn0", "cn0_std", "sat_count"}
+    f = v.forecasts[0]
+    assert len(f.median) == len(f.lo) == len(f.hi) > 5 and f.start_ts > f.issued_ts
+    assert [a.kind for a in v.anomalies] == ["spoofing_suspected"]
+    assert any(a.kind == "spoofing_suspected" and a.drone_id == "alpha" for a in last.alerts)
+
+
+def test_fake_jamming_raises_alerts():
+    sc = scenario()
+    sc.drones = sc.drones[:1]
+    sc.jammers = [JammerConfig(id="j", x=1000, y=2000, deny_radius_m=300)]
+    sim = FakeSimulation(sc)
+    kinds = set()
+    for _ in range(70):
+        s = sim.step()
+        kinds |= {a.kind for a in s.drones[0].anomalies}
+    assert "signal_loss" in kinds and "jamming_suspected" in kinds
+    assert {a.kind for a in s.alerts} >= {"signal_loss", "jamming_suspected"}
+    assert not FakeSimulation(scenario()).step().alerts
+
+
+def test_page_has_new_elements(client):
+    html = client.get("/").text
+    for needle in (
+        'id="alert-log"',
+        'id="chart"',
+        'id="store"',
+        'id="chart-signal"',
+        "Spoofer zone",
+    ):
+        assert needle in html
+    js = client.get("/static/app.js").text
+    assert "Waiting for a forecast" in js and "Jamming suspected" in js

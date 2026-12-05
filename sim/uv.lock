@@ -11,7 +11,6 @@ members = [
     "jammer-sim",
     "jt-dataset",
     "operator-station",
-    "operator-stub",
     "runner",
     "sim-core",
     "telemetry-store",
@@ -366,7 +365,6 @@ dependencies = [
     { name = "jammer-sim" },
     { name = "jt-dataset" },
     { name = "operator-station" },
-    { name = "operator-stub" },
     { name = "runner" },
     { name = "sim-core" },
     { name = "telemetry-store" },
@@ -388,7 +386,6 @@ requires-dist = [
     { name = "jammer-sim", editable = "packages/jammer-sim" },
     { name = "jt-dataset", editable = "packages/jt-dataset" },
     { name = "operator-station", editable = "packages/operator-station" },
-    { name = "operator-stub", editable = "packages/operator-stub" },
     { name = "runner", editable = "packages/runner" },
     { name = "sim-core", editable = "packages/sim-core" },
     { name = "telemetry-store", editable = "packages/telemetry-store" },
@@ -1093,17 +1090,6 @@ requires-dist = [
 ]
 
 [[package]]
-name = "operator-stub"
-version = "0.1.0"
-source = { editable = "packages/operator-stub" }
-dependencies = [
-    { name = "sim-core" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "sim-core", editable = "packages/sim-core" }]
-
-[[package]]
 name = "packaging"
 version = "26.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1373,24 +1359,26 @@ name = "runner"
 version = "0.1.0"
 source = { editable = "packages/runner" }
 dependencies = [
+    { name = "detector" },
     { name = "drone" },
     { name = "gnss-sim" },
     { name = "jammer-sim" },
     { name = "jt-dataset" },
     { name = "operator-station" },
-    { name = "operator-stub" },
     { name = "sim-core" },
+    { name = "telemetry-store" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "detector", editable = "packages/detector" },
     { name = "drone", editable = "packages/drone" },
     { name = "gnss-sim", editable = "packages/gnss-sim" },
     { name = "jammer-sim", editable = "packages/jammer-sim" },
     { name = "jt-dataset", editable = "packages/jt-dataset" },
     { name = "operator-station", editable = "packages/operator-station" },
-    { name = "operator-stub", editable = "packages/operator-stub" },
     { name = "sim-core", editable = "packages/sim-core" },
+    { name = "telemetry-store", editable = "packages/telemetry-store" },
 ]
 
 [[package]]

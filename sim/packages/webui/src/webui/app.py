@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from sim_core import JammerConfig, Scenario, WorldSnapshot
+from sim_core import JammerConfig, Scenario, SpooferConfig, WorldSnapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 MIN_SPEED, MAX_SPEED = 0.25, 50.0
@@ -28,6 +28,8 @@ class SimLike(Protocol):
     def send_command(self, drone_id: str, action: str) -> None: ...
     def add_jammer(self, config: JammerConfig) -> None: ...
     def remove_jammer(self, jammer_id: str) -> None: ...
+    def add_spoofer(self, config: SpooferConfig) -> None: ...
+    def remove_spoofer(self, spoofer_id: str) -> None: ...
 
 
 class ControlBody(BaseModel):
@@ -47,7 +49,14 @@ class _Runtime:
         self.clients: set[WebSocket] = set()
         self._new_sim()
 
+    def close_sim(self) -> None:
+        """Let the simulation write what it still holds (telemetry not yet stored)."""
+        close = getattr(getattr(self, "sim", None), "close", None)
+        if close is not None:
+            close()
+
     def _new_sim(self) -> None:
+        self.close_sim()
         self.sim = self.factory()
         self.latest = self.sim.step()  # tick 0, so the first frame already has drones
 
@@ -103,6 +112,7 @@ def create_app(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            rt.close_sim()
 
     app = FastAPI(title="GNSS jamming sim", lifespan=lifespan)
     app.state.runtime = rt
@@ -183,6 +193,31 @@ def create_app(
             raise HTTPException(404, f"unknown jammer: {jammer_id}") from None
         await _refresh()
         return {"jammer_id": jammer_id}
+
+    def _spoofer_ids() -> set[str]:
+        return {s.spoofer_id for s in rt.sim.snapshot().spoofers}
+
+    @app.post("/api/spoofers", status_code=201)
+    async def add_spoofer(config: SpooferConfig) -> dict:
+        if config.id in _spoofer_ids():
+            raise HTTPException(409, f"spoofer id already used: {config.id}")
+        try:
+            rt.sim.add_spoofer(config)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _refresh()
+        return {"spoofer_id": config.id}
+
+    @app.delete("/api/spoofers/{spoofer_id}")
+    async def remove_spoofer(spoofer_id: str) -> dict:
+        if spoofer_id not in _spoofer_ids():
+            raise HTTPException(404, f"unknown spoofer: {spoofer_id}")
+        try:
+            rt.sim.remove_spoofer(spoofer_id)
+        except KeyError:
+            raise HTTPException(404, f"unknown spoofer: {spoofer_id}") from None
+        await _refresh()
+        return {"spoofer_id": spoofer_id}
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

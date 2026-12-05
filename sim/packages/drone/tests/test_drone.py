@@ -221,7 +221,14 @@ def test_forbidden_imports():
                 continue
             root = name.split(".")[0].rstrip(",")
             assert root in allowed or root in stdlib, f"{path.name} imports {root}"
-            assert root not in {"gnss_sim", "jammer_sim", "runner", "operator_stub"}
+            assert root not in {
+                "gnss_sim",
+                "jammer_sim",
+                "runner",
+                "operator_station",
+                "detector",
+                "telemetry_store",
+            }
 
 
 def test_cli_main(monkeypatch, capsys):

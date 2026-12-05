@@ -206,6 +206,7 @@ class Drone:
             min_cn0=mn,
             cn0_std=std,
             sat_count=sat_count,
+            sats=list(epoch.sats) if epoch is not None else [],
         )
         self._bus.publish(Topics.telemetry(self._id), telemetry)
         return telemetry

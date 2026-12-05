@@ -12,18 +12,40 @@
   let connected = false;
   const trails = {};       // drone_id -> [[x, y], ...]
   let lastTs = -1;
+  const chartCv = $("chart"), cctx = chartCv.getContext("2d");
+  const HISTORY_S = 190;   // seconds of observations kept per drone and signal
+  const WINDOW_S = 180;    // seconds shown on the chart
+  const observed = {};     // drone -> signal -> [[ts, value|null], ...]
+  const segments = {};     // drone -> signal -> [ForecastBand, ...] by issued_ts
+  const spans = {};        // drone -> signal -> [{from, to, kind, open}]
+  const OBS_SIGNALS = ["avg_cn0", "min_cn0", "cn0_std", "sat_count"];
+  const SIGNAL_LABELS = { avg_cn0: "Signal strength (dB-Hz)", cn0_std: "Spread between satellites (dB)",
+    sat_count: "Satellites", min_cn0: "Weakest satellite (dB-Hz)" };
+  const signalLabel = (s) => SIGNAL_LABELS[s] || s;
+  let chartSignal = null;
+  const KIND_LABEL = { jamming_suspected: "Jamming suspected", spoofing_suspected: "Spoofing suspected",
+    signal_loss: "Signal lost", anomaly: "Anomaly" };
+  const KIND_RANK = { spoofing_suspected: 4, signal_loss: 3, jamming_suspected: 2, anomaly: 1 };
+  const kindLabel = (k) => KIND_LABEL[k] || "Anomaly";
+  const kindColor = (k) => (k === "spoofing_suspected" ? css.spoof : k === "anomaly" ? css.warn : css.crit);
+  const kindPill = (k) => (k === "spoofing_suspected" ? "pill-spoof" : k === "anomaly" ? "pill-warn" : "pill-critical");
+  function topAnomaly(v) {
+    let best = null;
+    for (const a of v.anomalies || []) if (!best || (KIND_RANK[a.kind] || 0) > (KIND_RANK[best.kind] || 0)) best = a;
+    return best;
+  }
   let css = {};
 
   function readColors() {
     const s = getComputedStyle(document.documentElement);
     for (const k of ["bg", "panel", "text", "muted", "border", "accent", "grid", "grid-strong",
       "map-bg", "map-edge", "ok", "warn", "crit", "deny", "deny-fill", "degrade",
-      "degrade-fill", "inactive", "route", "font"]) {
+      "degrade-fill", "inactive", "route", "spoof", "spoof-fill", "band", "forecast", "font"]) {
       css[k] = s.getPropertyValue("--" + k).trim();
     }
   }
   readColors();
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); drawChart(); });
 
   // ---- data handling -------------------------------------------------
   function droneStatus(v) {
@@ -45,7 +67,10 @@
   }
 
   function ingest(data, st) {
-    if (data.ts < lastTs) { for (const k in trails) delete trails[k]; } // reset
+    if (data.ts < lastTs) { // reset
+      for (const o of [trails, observed, segments, spans]) for (const k in o) delete o[k];
+      lastAlertSig = "";
+    }
     lastTs = data.ts;
     snap = data;
     if (st) status = st;
@@ -55,9 +80,53 @@
       if (!last || last[0] !== v.state.x || last[1] !== v.state.y) tr.push([v.state.x, v.state.y]);
       if (tr.length > TRAIL_LEN) tr.shift();
     }
+    accumulate(data);
     updateHeader();
     updateFleet();
+    updateAlerts();
     draw();
+    drawChart();
+  }
+
+  // keep what the chart needs from each snapshot
+  function accumulate(data) {
+    const ts = data.ts;
+    for (const v of data.drones) {
+      const id = v.state.drone_id;
+      const ob = observed[id] || (observed[id] = {});
+      const t = v.telemetry;
+      for (const s of OBS_SIGNALS) {
+        const arr = ob[s] || (ob[s] = []);
+        if (arr.length && arr[arr.length - 1][0] >= ts) continue; // paused or repeated tick
+        const val = t && typeof t[s] === "number" ? t[s] : null;
+        arr.push([ts, val]);
+        while (arr.length && arr[0][0] < ts - HISTORY_S) arr.shift();
+      }
+      const sg = segments[id] || (segments[id] = {});
+      for (const f of v.forecasts || []) {
+        const list = sg[f.signal] || (sg[f.signal] = []);
+        if (!list.length || list[list.length - 1].issued_ts < f.issued_ts) list.push(f);
+        while (list.length > 1 && list[1].start_ts < ts - HISTORY_S) list.shift();
+      }
+      const sp = spans[id] || (spans[id] = {});
+      const live = new Set();
+      for (const a of v.anomalies || []) {
+        live.add(a.signal);
+        const list = sp[a.signal] || (sp[a.signal] = []);
+        const last = list[list.length - 1];
+        if (last && last.open && last.kind === a.kind) last.to = ts;
+        else {
+          if (last) last.open = false;
+          list.push({ from: ts, to: ts, kind: a.kind, open: true });
+        }
+      }
+      for (const s in sp) {
+        if (live.has(s)) continue;
+        const last = sp[s][sp[s].length - 1];
+        if (last) last.open = false;
+        while (sp[s].length && sp[s][0].to < ts - HISTORY_S) sp[s].shift();
+      }
+    }
   }
 
   // ---- header ----------------------------------------------------------
@@ -70,6 +139,10 @@
     $("clock").textContent = snap ? fmtTime(snap.ts) : "00:00";
     const c = $("conn");
     c.textContent = connected ? (status.finished ? "finished" : "connected") : "disconnected";
+    const st = $("store");
+    const label = { clickhouse: "ClickHouse", memory: "In memory" }[snap && snap.store];
+    st.hidden = !label;
+    if (label) st.textContent = "Stored: " + label;
     c.className = "pill " + (connected ? (status.finished ? "pill-warn" : "pill-ok") : "pill-critical");
     $("btn-play").textContent = status.playing ? "Pause" : "Play";
     const sp = $("speed");
@@ -91,7 +164,7 @@
       let tr = rows[id];
       if (!tr) {
         tr = document.createElement("tr");
-        tr.innerHTML = '<td class="id"></td><td class="mode"></td><td><span class="pill fix"></span></td>' +
+        tr.innerHTML = '<td class="id"></td><td class="mode"></td><td><span class="pill fix"></span></td><td><span class="pill alert"></span></td>' +
           '<td class="num sats"></td><td class="num cn0"></td><td class="num err"></td>' +
           '<td class="num js"></td><td><div class="row-actions">' +
           '<button type="button" data-a="HOLD">Hold</button>' +
@@ -107,7 +180,7 @@
             return;
           }
           selected = selected === id ? null : id;
-          updateFleet(); draw();
+          refreshSelection();
         });
         rows[id] = tr;
         body.appendChild(tr);
@@ -119,6 +192,10 @@
       const pill = tr.querySelector(".fix");
       pill.textContent = statusLabel[st];
       pill.className = "pill fix " + { ok: "pill-ok", warn: "pill-warn", crit: "pill-critical" }[st];
+      const top = topAnomaly(v), ap = tr.querySelector(".alert");
+      ap.textContent = top ? kindLabel(top.kind) : "OK";
+      ap.className = "pill alert " + (top ? kindPill(top.kind) : "pill-ok");
+      ap.title = top ? (v.anomalies.map((a) => a.message).filter(Boolean).join("\n") || kindLabel(top.kind)) : "No anomaly raised";
       tr.querySelector(".sats").textContent = t ? t.sat_count : "-";
       tr.querySelector(".cn0").textContent = t && t.avg_cn0 != null ? t.avg_cn0.toFixed(1) : "-";
       tr.querySelector(".err").textContent = err != null ? err.toFixed(1) : "-";
@@ -127,6 +204,46 @@
     for (const id of Object.keys(rows)) {
       if (!seen.has(id)) { rows[id].remove(); delete rows[id]; }
     }
+  }
+
+  function refreshSelection() {
+    updateFleet(); updateAlertSel(); draw(); drawChart();
+  }
+
+  // ---- alert log -----------------------------------------------------------
+  let lastAlertSig = "";
+  function updateAlerts() {
+    const list = $("alert-log");
+    const alerts = (snap && snap.alerts) || [];
+    const last = alerts[alerts.length - 1];
+    const sig = alerts.length + "|" + (last ? last.ts + last.drone_id + last.kind + last.signal : "");
+    if (sig === lastAlertSig) return;
+    lastAlertSig = sig;
+    list.textContent = "";
+    if (!alerts.length) {
+      const li = document.createElement("li");
+      li.className = "empty muted"; li.textContent = "No alerts";
+      list.appendChild(li);
+      return;
+    }
+    for (let i = alerts.length - 1; i >= 0; i--) {
+      const a = alerts[i];
+      const li = document.createElement("li");
+      li.dataset.drone = a.drone_id;
+      const time = document.createElement("span"); time.className = "mono"; time.textContent = fmtTime(a.ts);
+      const id = document.createElement("strong"); id.textContent = a.drone_id;
+      const pill = document.createElement("span"); pill.className = "pill " + kindPill(a.kind);
+      pill.textContent = kindLabel(a.kind);
+      const msg = document.createElement("span"); msg.className = "msg"; msg.textContent = a.message || a.signal;
+      li.append(time, id, pill, msg);
+      li.title = a.message || "";
+      li.addEventListener("click", () => { selected = a.drone_id; refreshSelection(); });
+      list.appendChild(li);
+    }
+    updateAlertSel();
+  }
+  function updateAlertSel() {
+    for (const li of $("alert-log").children) li.classList.toggle("sel", !!li.dataset.drone && li.dataset.drone === selected);
   }
 
   // ---- map ---------------------------------------------------------------
@@ -173,9 +290,11 @@
 
     if (snap) {
       for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
+      for (const s of snap.spoofers || []) drawSpooferZone(s, X, Y, scale);
       for (const v of snap.drones) drawRoute(v, X, Y);
       for (const v of snap.drones) drawDrone(v, X, Y);
       for (const j of snap.jammers) drawJammerMarker(j, X, Y);
+      for (const s of snap.spoofers || []) drawSpooferMarker(s, X, Y);
     } else {
       ctx.fillStyle = css.muted; ctx.font = "13px " + css.font; ctx.textAlign = "center";
       ctx.fillText("Waiting for data", ox + mw / 2, oy + mh / 2);
@@ -230,6 +349,23 @@
     ctx.fillText(j.jammer_id + (j.active ? "" : " (off)"), cx + 9, cy - 8);
   }
 
+  function drawSpooferZone(s, X, Y, scale) {
+    ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), s.radius_m * scale, 0, 2 * Math.PI);
+    ctx.lineWidth = 2;
+    if (s.active) { ctx.fillStyle = css["spoof-fill"]; ctx.strokeStyle = css.spoof; ctx.fill(); }
+    else { ctx.setLineDash([2, 4]); ctx.strokeStyle = css.inactive; }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  function drawSpooferMarker(s, X, Y) {
+    const cx = X(s.x), cy = Y(s.y), c = s.active ? css.spoof : css.inactive;
+    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 7, cy); ctx.lineTo(cx, cy + 7);
+    ctx.lineTo(cx - 7, cy); ctx.closePath(); ctx.stroke();
+    ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
+    ctx.fillText(s.spoofer_id + (s.active ? "" : " (off)"), cx + 10, cy + 20);
+  }
+
   function drawRoute(v, X, Y) {
     if (v.waypoints.length < 2) return;
     const sel = selected === v.state.drone_id;
@@ -265,6 +401,11 @@
       ctx.strokeStyle = col; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ex, ey, 6, 0, 2 * Math.PI); ctx.stroke();
     }
+    const top = topAnomaly(v);
+    if (top) {
+      ctx.strokeStyle = kindColor(top.kind); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(px, py, 21, 0, 2 * Math.PI); ctx.stroke();
+    }
     if (sel) {
       ctx.strokeStyle = css.accent; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(px, py, 15, 0, 2 * Math.PI); ctx.stroke();
@@ -279,6 +420,155 @@
     ctx.fillStyle = css.text; ctx.font = (sel ? "700 " : "600 ") + "11px " + css.font;
     ctx.textAlign = "left";
     ctx.fillText(id, px + 12, py - 10);
+  }
+
+
+  // ---- forecast versus observed chart -------------------------------------
+  function chartDrone() {
+    if (!snap || !snap.drones.length) return null;
+    return snap.drones.find((v) => v.state.drone_id === selected) || snap.drones[0];
+  }
+
+  function syncSignalSelect(v) {
+    const sel = $("chart-signal");
+    const sigs = v ? (v.forecasts || []).map((f) => f.signal) : [];
+    const have = Array.from(sel.options).map((o) => o.value);
+    if (sigs.join() !== have.join()) {
+      sel.textContent = "";
+      for (const s of sigs) {
+        const o = document.createElement("option"); o.value = s; o.textContent = signalLabel(s);
+        sel.appendChild(o);
+      }
+    }
+    if (!sigs.includes(chartSignal)) chartSignal = sigs.includes("avg_cn0") ? "avg_cn0" : sigs[0] || null;
+    if (chartSignal) sel.value = chartSignal;
+    sel.disabled = !sigs.length;
+  }
+
+  function resizeChart() {
+    const dpr = window.devicePixelRatio || 1;
+    const r = chartCv.getBoundingClientRect();
+    chartCv.width = Math.max(1, Math.round(r.width * dpr));
+    chartCv.height = Math.max(1, Math.round(r.height * dpr));
+    drawChart();
+  }
+
+  function drawChart() {
+    const v = chartDrone();
+    syncSignalSelect(v);
+    $("chart-title").textContent = v ? "Forecast versus observed: " + v.state.drone_id : "Forecast versus observed";
+    const dpr = window.devicePixelRatio || 1;
+    const W = chartCv.width / dpr, H = chartCv.height / dpr;
+    const c = cctx;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, W, H);
+    const msg = (t) => {
+      c.fillStyle = css.muted; c.font = "13px " + css.font; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(t, W / 2, H / 2); c.textBaseline = "alphabetic";
+    };
+    if (!v || !chartSignal) return msg("Waiting for a forecast");
+    const id = v.state.drone_id, ts = snap.ts;
+    const segs = ((segments[id] || {})[chartSignal] || []);
+    if (!segs.length) return msg("Waiting for a forecast");
+    const obs = ((observed[id] || {})[chartSignal] || []);
+    const fEnd = Math.max(...segs.map((f) => f.start_ts + (f.median.length - 1) * f.step_s));
+    let x1 = Math.max(ts, fEnd), x0 = Math.max(0, x1 - WINDOW_S);
+    if (x1 - x0 < 60) x1 = x0 + 60;
+
+    // pieces of the forecast: each one holds until the next is issued
+    const pieces = [];
+    segs.forEach((f, i) => {
+      const next = segs[i + 1];
+      for (let k = 0; k < f.median.length; k++) {
+        const t = f.start_ts + k * f.step_s;
+        if (next && t >= next.start_ts) break;
+        pieces.push({ t, m: f.median[k], lo: f.lo[k], hi: f.hi[k] });
+      }
+    });
+    let ymin = Infinity, ymax = -Infinity;
+    for (const p of pieces) if (p.t >= x0 && p.t <= x1) { ymin = Math.min(ymin, p.lo); ymax = Math.max(ymax, p.hi); }
+    for (const [t, val] of obs) if (val != null && t >= x0 && t <= x1) { ymin = Math.min(ymin, val); ymax = Math.max(ymax, val); }
+    if (!isFinite(ymin)) return msg("Waiting for a forecast");
+    const padY = Math.max((ymax - ymin) * 0.1, 0.5);
+    ymin -= padY; ymax += padY;
+    const ystep = niceStep((ymax - ymin) * 1.6);
+    ymin = Math.floor(ymin / ystep) * ystep; ymax = Math.ceil(ymax / ystep) * ystep;
+
+    const L = 46, R = 24, T = 22, B = 26;
+    const pw = W - L - R, ph = H - T - B;
+    if (pw < 40 || ph < 30) return;
+    const X = (t) => L + ((t - x0) / (x1 - x0)) * pw;
+    const Y = (y) => T + ph - ((y - ymin) / (ymax - ymin)) * ph;
+
+    // grid and axes
+    c.font = "11px " + css.font; c.lineWidth = 1;
+    c.fillStyle = css.muted; c.textAlign = "right"; c.textBaseline = "middle";
+    const dec = ystep < 1 ? 1 : 0;
+    for (let y = ymin; y <= ymax + 1e-9; y += ystep) {
+      c.strokeStyle = css.grid; c.beginPath(); c.moveTo(L, Math.round(Y(y)) + .5); c.lineTo(L + pw, Math.round(Y(y)) + .5); c.stroke();
+      c.fillText(y.toFixed(dec), L - 6, Y(y));
+    }
+    c.textAlign = "center"; c.textBaseline = "top";
+    const xstep = x1 - x0 > 120 ? 30 : 15;
+    for (let t = Math.ceil(x0 / xstep) * xstep; t <= x1 + 1e-9; t += xstep) {
+      c.strokeStyle = css.grid; c.beginPath(); c.moveTo(Math.round(X(t)) + .5, T); c.lineTo(Math.round(X(t)) + .5, T + ph); c.stroke();
+      c.fillText(fmtTime(t), X(t), T + ph + 6);
+    }
+    c.strokeStyle = css["map-edge"]; c.strokeRect(L + .5, T + .5, pw, ph);
+    c.textBaseline = "alphabetic";
+
+    c.save(); c.beginPath(); c.rect(L, T, pw, ph); c.clip();
+
+    // anomaly spans on this signal
+    for (const s of ((spans[id] || {})[chartSignal] || [])) {
+      const xa = X(s.from), xb = Math.max(X(s.to), xa + 3);
+      c.fillStyle = kindColor(s.kind); c.globalAlpha = 0.16; c.fillRect(xa, T, xb - xa, ph); c.globalAlpha = 1;
+      c.fillRect(xa, T, 2, ph);
+      c.font = "600 11px " + css.font; c.textAlign = "left"; c.fillText(kindLabel(s.kind), xa + 5, T + 13);
+    }
+
+    // forecast band and median
+    const vis = pieces.filter((p) => p.t >= x0 - 5 && p.t <= x1 + 5);
+    if (vis.length > 1) {
+      c.fillStyle = css.band; c.beginPath();
+      vis.forEach((p, i) => (i ? c.lineTo(X(p.t), Y(p.hi)) : c.moveTo(X(p.t), Y(p.hi))));
+      for (let i = vis.length - 1; i >= 0; i--) c.lineTo(X(vis[i].t), Y(vis[i].lo));
+      c.closePath(); c.fill();
+      c.strokeStyle = css.forecast; c.lineWidth = 1;
+      c.beginPath(); vis.forEach((p, i) => (i ? c.lineTo(X(p.t), Y(p.m)) : c.moveTo(X(p.t), Y(p.m)))); c.stroke();
+    }
+
+    // observed, broken where the value is missing
+    c.strokeStyle = css.text; c.lineWidth = 1.75; c.lineJoin = "round";
+    let open = false;
+    c.beginPath();
+    for (const [t, val] of obs) {
+      if (val == null) { open = false; continue; }
+      if (open) c.lineTo(X(t), Y(val)); else { c.moveTo(X(t), Y(val)); open = true; }
+    }
+    c.stroke();
+    // lone points (between gaps) would be invisible as a line
+    c.fillStyle = css.text;
+    obs.forEach(([t, val], i) => {
+      if (val == null) return;
+      const a = obs[i - 1], b = obs[i + 1];
+      if ((!a || a[1] == null) && (!b || b[1] == null)) { c.beginPath(); c.arc(X(t), Y(val), 2, 0, 2 * Math.PI); c.fill(); }
+    });
+    // current anomaly on this signal: a marker on the observed value
+    for (const a of v.anomalies || []) {
+      if (a.signal !== chartSignal || a.observed == null) continue;
+      c.fillStyle = kindColor(a.kind); c.strokeStyle = css["map-bg"]; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(X(a.ts), Y(a.observed), 5, 0, 2 * Math.PI); c.fill(); c.stroke();
+    }
+    // now
+    if (ts >= x0 && ts <= x1) {
+      c.strokeStyle = css.muted; c.lineWidth = 1; c.setLineDash([3, 3]);
+      c.beginPath(); c.moveTo(Math.round(X(ts)) + .5, T); c.lineTo(Math.round(X(ts)) + .5, T + ph); c.stroke(); c.setLineDash([]);
+    }
+    c.restore();
+    c.fillStyle = css.muted; c.font = "11px " + css.font; c.textAlign = "left";
+    c.fillText(signalLabel(chartSignal), 4, 12);
+    c.textAlign = "right"; c.fillText("simulated time (mm:ss)", W - R, 12);
   }
 
   // ---- controls ---------------------------------------------------------
@@ -304,9 +594,12 @@
     ws.onerror = () => ws.close();
   }
 
-  window.addEventListener("resize", resize);
+  $("chart-signal").addEventListener("change", (e) => { chartSignal = e.target.value; drawChart(); });
+  window.addEventListener("resize", () => { resize(); resizeChart(); });
   new ResizeObserver(resize).observe(canvas);
+  new ResizeObserver(resizeChart).observe(chartCv);
   resize();
+  resizeChart();
   updateHeader();
   connect();
 })();

@@ -19,9 +19,20 @@ Three fixed constraints:
 
 ## Status
 
-Implemented on branch `sim-2d` under `sim/`: milestones 1 to 5 and 7, plus a web UI that was not
-in the first version of this plan. Not done: milestone 6 (link to the existing backend) and
-milestone 8 (spoofing and meaconing). See `sim/README.md` for how to run it.
+Implemented on branch `sim-2d` under `sim/`: milestones 1 to 5 and 7, a web UI, and three things
+added after the first version of this plan:
+
+- **Telemetry in ClickHouse.** The operator writes every telemetry message to ClickHouse (or to
+  memory when no service is configured) and reads it back for detection.
+- **Detection with Timestral.** The operator forecasts each drone's signals and raises an alert
+  when what was observed stays far from the forecast, labelled as suspected jamming, signal loss
+  or spoofing.
+- **Spoofing** (part of milestone 8). A spoofer captures receivers in its radius: the fix stays
+  valid, signal strength rises and becomes the same on every satellite, and the reported position
+  walks away from the truth.
+
+Not done: milestone 6 (link to the existing backend) and meaconing. See `sim/README.md` for how
+to run it.
 
 Differences from the plan as first written:
 
@@ -204,7 +215,9 @@ packages/
   jammer-sim/
   drone/                  # standalone: route following, position estimate, telemetry;
                           # depends on sim-core only, has its own `drone` command
-  operator-stub/          # receives telemetry, prints or stores it
+  operator-station/       # stores telemetry, runs the detector, raises alerts
+  telemetry-store/        # ClickHouse or in-memory store, `sim-db` command
+  detector/               # Timestral forecast compared with what was observed
   runner/                 # wires everything from a scenario file, CLI entry point
   webui/                  # map of the fleet and the danger zones, run controls
 scenarios/

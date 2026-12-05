@@ -1,0 +1,38 @@
+# Two drones fly west to east. "alpha" crosses a spoofer's radius, "bravo" passes far from it.
+# Inside the radius alpha's receiver is captured: it keeps a valid fix and a healthy satellite
+# count, C/N0 rises by ~4 dB and the spread between satellites collapses, but the reported
+# position is dragged 400 m north. alpha steers from that false estimate, so its reported track
+# stays on the route while its TRUE track bends ~400 m south.
+name = "spoofing"
+seed = 7
+duration_s = 480
+
+[world]
+width_m = 6000
+height_m = 4000
+
+[gnss]
+source = "synthetic"
+cn0_noise_db = 0.3
+pos_noise_m = 1.5
+
+[[drones]]
+id = "alpha"
+speed_mps = 12
+# waypoints every 300 m so the drone actively holds the line (it steers to the next one)
+waypoints = [[300, 2000], [600, 2000], [900, 2000], [1200, 2000], [1500, 2000], [1800, 2000], [2100, 2000], [2400, 2000], [2700, 2000], [3000, 2000], [3300, 2000], [3600, 2000], [3900, 2000], [4200, 2000], [4500, 2000], [4800, 2000], [5100, 2000], [5400, 2000], [5700, 2000]]
+
+[[drones]]
+id = "bravo"
+speed_mps = 12
+waypoints = [[300, 3600], [1200, 3600], [2100, 3600], [3000, 3600], [3900, 3600], [4800, 3600], [5700, 3600]]
+
+[[spoofers]]
+id = "spoof-1"
+x = 3000
+y = 2000
+radius_m = 1200       # receivers inside are captured
+offset_x_m = 0
+offset_y_m = 400      # the false position ends up 400 m north of the truth
+drift_mps = 4         # walked away smoothly: no jump at capture
+cn0_boost_db = 4
