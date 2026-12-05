@@ -13,7 +13,7 @@ Everything is Python 3.12 managed with [uv](https://docs.astral.sh/uv/).
 cd sim
 uv sync
 
-uv run sim-web --scenario scenarios/fleet.toml        # web UI on http://127.0.0.1:8765
+uv run sim-web --scenario scenarios/fleet.toml        # web UI; prints its URL (port 8765, or the next free one)
 uv run sim --scenario scenarios/single_jammer.toml    # headless, prints telemetry
 uv run sim --scenario scenarios/fleet.toml --csv out.csv
 uv run drone --route packages/drone/examples/route.toml   # one drone, nothing else
