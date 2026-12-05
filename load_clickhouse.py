@@ -17,7 +17,7 @@ import clickhouse_connect
 HERE = Path(__file__).parent
 OUT = HERE / "m1_out"
 
-# Scenario registry. Windows are GPS time (JSON local time - 2 h + 18 s), from DATASET_NOTES.md.
+# Scenario registry. Windows are GPS time (JSON local time - 2 h + 18 s), from docs/DATASET_NOTES.md.
 SCENARIOS = [
     # id,     parquet stem,          attack,       split,     window start (GPS),     window end (GPS),       note
     ("2.1.1", "JT25_2.1.1_S_MF", "spoofing",  "tune",    "2025-09-17 07:00:18", "2025-09-17 07:40:18",

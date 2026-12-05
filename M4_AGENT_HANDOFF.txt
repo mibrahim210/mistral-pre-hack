@@ -4,7 +4,7 @@ Updated 2 December 2026 after final checks, Europe/Paris.
 Workspace:
 C:\Users\mdibr\Desktop\French Defense Project\Mistral ClickHouse\mistral-pre-hack
 
-Read the FINAL Attempt 4 section of M4_SIMULATOR_NOTES.md and
+Read the FINAL Attempt 4 section of docs/milestones/M4_SIMULATOR_NOTES.md and
 m4_out/mode_a_summary.json first. Earlier STOP/pause/pending statements in the
 history are superseded. There is NO unfinished required work or autonomous
 continuation pending. If the user asks for follow-up/rerun, continue from this
@@ -38,7 +38,7 @@ FINAL EVIDENCE
 - m4_out/drift_plot.png / .svg = measured-data plots, NOT simulator screenshots.
 - m4_out/drift.csv, mode_changes.json, sitl_gps_params.json = convenience copies.
 - m4_out/attempt4_final_state.json and final_docker_ps.txt = cleanup evidence.
-- M4_SIMULATOR_NOTES.md = full versions, commands, history, PASS evidence,
+- docs/milestones/M4_SIMULATOR_NOTES.md = full versions, commands, history, PASS evidence,
   problems/fixes and final decision. M4 summary/plot scripts are in m4_out.
 
 CURRENT MACHINE STATE

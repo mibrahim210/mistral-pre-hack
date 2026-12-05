@@ -26,7 +26,7 @@ Implementation and live evidence are recorded here as each step completes.
 
 ## Contract and safety
 
-See [drone_bridge/README.md](drone_bridge/README.md) for all endpoints and startup
+See [drone_bridge/README.md](../../drone_bridge/README.md) for all endpoints and startup
 commands. Every route requires X-Bridge-Token. Only ALT_HOLD / LAND are exposed
 to the backend. Fresh SITL identity is required before flight, RC or parameter
 sends. Persistent proposal reservations prevent duplicate dispatch after restart.

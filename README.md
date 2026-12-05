@@ -60,3 +60,8 @@ cd backend && pip install -r requirements.txt pytest && python -m pytest -q test
 ```
 `test_core.py` covers the alert rules and the approval store; `test_flow.py` runs
 replay → forecast → alert → proposal → approve → fake drone with in-memory fakes.
+
+## Docs
+- [docs/](docs/): demo runbook, operator test, slide numbers, dataset and data preparation notes, setup report, hackathon plan
+- [docs/milestones/](docs/milestones/): per-milestone notes, reports and verification logs (M4 to M8)
+- [docs/archive/](docs/archive/): progress logs and the generated repo snapshot, kept for history
