@@ -5,14 +5,19 @@ from typing import Protocol
 from . import physics
 from .bus import Bus, Handler, InProcessBus, Topics
 from .messages import (
+    Anomaly,
     BandInterference,
     Command,
     DroneState,
     DroneView,
+    ForecastBand,
     GnssEpoch,
     Interference,
     JammerInfo,
+    RunInfo,
     SatObs,
+    SpoofEffect,
+    SpooferInfo,
     Telemetry,
     WorldSnapshot,
 )
@@ -20,7 +25,9 @@ from .scenario import (
     DroneConfig,
     GnssConfig,
     JammerConfig,
+    OperatorConfig,
     Scenario,
+    SpooferConfig,
     WorldConfig,
     load_scenario,
 )
@@ -51,12 +58,14 @@ class SignalSource(Protocol):
 
 
 __all__ = [
+    "Anomaly",
     "BandInterference",
     "Bus",
     "Command",
     "DroneConfig",
     "DroneState",
     "DroneView",
+    "ForecastBand",
     "GnssConfig",
     "GnssEpoch",
     "Handler",
@@ -64,10 +73,15 @@ __all__ = [
     "Interference",
     "JammerConfig",
     "JammerInfo",
+    "OperatorConfig",
+    "RunInfo",
     "SatObs",
     "Scenario",
     "SignalSource",
     "SimClock",
+    "SpoofEffect",
+    "SpooferConfig",
+    "SpooferInfo",
     "Telemetry",
     "Topics",
     "WorldConfig",

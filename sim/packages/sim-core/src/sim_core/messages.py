@@ -8,12 +8,14 @@ Conventions
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 FlightMode = Literal["MISSION", "HOLD", "LANDING", "LANDED", "ARRIVED"]
 CommandAction = Literal["HOLD", "RESUME", "LAND"]
+AnomalyKind = Literal["jamming_suspected", "spoofing_suspected", "signal_loss", "anomaly"]
 
 
 class DroneState(BaseModel):
@@ -34,16 +36,27 @@ class BandInterference(BaseModel):
     jammer_id: str
 
 
+class SpoofEffect(BaseModel):
+    """A spoofer's hold on one drone's receiver for one tick."""
+
+    spoofer_id: str
+    capture: float  # 0..1, share of the receiver's solution taken over by the fake signals
+    offset_x: float  # metres the reported position is displaced by, at this tick
+    offset_y: float
+    cn0_dbhz: float  # level at which the fake signals arrive (same for every satellite)
+
+
 class Interference(BaseModel):
     """What the Jammer Sim tells the GNSS Sim about one drone for one tick.
 
     ``bands`` may hold several entries for the same band (one per active jammer).
-    An empty list means no interference.
+    An empty list means no jamming. ``spoof`` is None when no spoofer holds the drone.
     """
 
     ts: float
     drone_id: str
     bands: list[BandInterference] = Field(default_factory=list)
+    spoof: SpoofEffect | None = None
 
 
 class SatObs(BaseModel):
@@ -81,6 +94,8 @@ class Telemetry(BaseModel):
     min_cn0: float | None = None
     cn0_std: float | None = None
     sat_count: int = 0
+    # the per-satellite detail behind the aggregates
+    sats: list[SatObs] = Field(default_factory=list)
 
 
 class Command(BaseModel):
@@ -102,11 +117,61 @@ class JammerInfo(BaseModel):
     degrade_radius_m: float  # inside: signal strength is visibly reduced
 
 
+class SpooferInfo(BaseModel):
+    """A spoofer as shown on the map."""
+
+    spoofer_id: str
+    x: float
+    y: float
+    active: bool
+    radius_m: float  # inside: receivers are captured
+
+
+class RunInfo(BaseModel):
+    """Identifies one simulation run in the store and maps simulated time to real time."""
+
+    run_id: str
+    scenario: str
+    start_time: datetime  # UTC; a row's timestamp is start_time + ts seconds
+    origin_lat: float  # latitude/longitude of world (0, 0)
+    origin_lon: float
+
+
+class Anomaly(BaseModel):
+    """The operator's detector found the observed signal far from what was forecast."""
+
+    ts: float
+    drone_id: str
+    signal: str  # which series, e.g. "avg_cn0"
+    kind: AnomalyKind
+    score: float  # how far outside the forecast band, in band widths; >= 1 means clearly outside
+    observed: float | None = None
+    predicted: float | None = None  # forecast median
+    lo: float | None = None  # forecast band
+    hi: float | None = None
+    message: str = ""
+
+
+class ForecastBand(BaseModel):
+    """A forecast for one signal of one drone, for drawing against the observed values."""
+
+    drone_id: str
+    signal: str
+    issued_ts: float  # last observation the forecast was allowed to see
+    start_ts: float  # time of the first forecast value
+    step_s: float
+    median: list[float]
+    lo: list[float]
+    hi: list[float]
+
+
 class DroneView(BaseModel):
     state: DroneState
     telemetry: Telemetry | None = None
     interference: Interference | None = None
     waypoints: list[tuple[float, float]] = Field(default_factory=list)
+    anomalies: list[Anomaly] = Field(default_factory=list)  # currently raised for this drone
+    forecasts: list[ForecastBand] = Field(default_factory=list)  # latest per signal
 
 
 class WorldSnapshot(BaseModel):
@@ -117,3 +182,6 @@ class WorldSnapshot(BaseModel):
     height_m: float
     drones: list[DroneView] = Field(default_factory=list)
     jammers: list[JammerInfo] = Field(default_factory=list)
+    spoofers: list[SpooferInfo] = Field(default_factory=list)
+    alerts: list[Anomaly] = Field(default_factory=list)  # recent anomaly log, newest last
+    store: str = "none"  # where the operator keeps telemetry: "memory", "clickhouse" or "none"

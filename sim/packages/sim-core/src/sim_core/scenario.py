@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import tomllib
+from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -14,6 +15,9 @@ from . import physics
 class WorldConfig(BaseModel):
     width_m: float = 6000.0
     height_m: float = 4000.0
+    # Latitude/longitude of (0, 0), used only to store a GPS position. Default: Bleik, Norway.
+    origin_lat: float = 69.2754
+    origin_lon: float = 15.9687
 
 
 class GnssConfig(BaseModel):
@@ -61,6 +65,32 @@ class JammerConfig(BaseModel):
         return self
 
 
+class SpooferConfig(BaseModel):
+    """A transmitter of fake satellite signals. Receivers inside ``radius_m`` are captured:
+    their reported position walks away from the truth towards the offset below, while signal
+    strength rises slightly and becomes the same on every satellite."""
+
+    id: str
+    x: float
+    y: float
+    radius_m: float = 500.0
+    offset_x_m: float = 0.0  # where the false position ends up, relative to the truth
+    offset_y_m: float = 300.0
+    drift_mps: float = 3.0  # how fast the false position walks away once captured
+    cn0_boost_db: float = 4.0  # fake signals arrive this much above the clean mean
+    start_s: float = 0.0
+    end_s: float | None = None
+
+
+class OperatorConfig(BaseModel):
+    # "auto": ClickHouse when CLICKHOUSE_HOST is configured, otherwise in memory
+    store: Literal["auto", "memory", "clickhouse"] = "auto"
+    flush_every_s: float = 5.0  # telemetry is written to the store in batches
+    detect: bool = True
+    detect_every_s: float = 5.0
+    detector: dict[str, Any] = Field(default_factory=dict)  # see detector.DetectorConfig
+
+
 class Scenario(BaseModel):
     name: str = "scenario"
     seed: int = 0
@@ -70,6 +100,10 @@ class Scenario(BaseModel):
     gnss: GnssConfig = Field(default_factory=GnssConfig)
     drones: list[DroneConfig] = Field(default_factory=list)
     jammers: list[JammerConfig] = Field(default_factory=list)
+    spoofers: list[SpooferConfig] = Field(default_factory=list)
+    operator: OperatorConfig = Field(default_factory=OperatorConfig)
+    # UTC time of ts=0 in the store; default: the moment the run starts
+    start_time: datetime | None = None
 
 
 def load_scenario(path: str | Path) -> Scenario:

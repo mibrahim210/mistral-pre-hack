@@ -58,3 +58,7 @@ class Topics:
     @staticmethod
     def command(drone_id: str) -> str:
         return f"drone/{drone_id}/command"
+
+    @staticmethod
+    def alert(drone_id: str) -> str:
+        return f"drone/{drone_id}/alert"

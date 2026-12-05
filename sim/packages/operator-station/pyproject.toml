@@ -1,0 +1,19 @@
+[project]
+name = "operator-station"
+version = "0.1.0"
+description = "Operator: stores telemetry, runs detection, raises alerts"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+    "telemetry-store",
+    "detector",
+]
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+telemetry-store = { workspace = true }
+detector = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"

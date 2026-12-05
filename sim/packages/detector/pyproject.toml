@@ -1,0 +1,18 @@
+[project]
+name = "detector"
+version = "0.1.0"
+description = "Timestral forecast-vs-observed anomaly detection"
+requires-python = ">=3.12"
+dependencies = [
+    "sim-core",
+    "numpy>=2.0",
+    "timestral",
+]
+
+[tool.uv.sources]
+sim-core = { workspace = true }
+timestral = { git = "https://github.com/mistralai/timestral.git" }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
