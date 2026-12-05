@@ -20,6 +20,6 @@ waypoints = [[300, 2000], [5700, 2000]]
 [[jammers]]
 id = "jam-1"
 x = 3000
-y = 2500
+y = 2300
 deny_radius_m = 600    # satellites are lost inside this distance
-path_loss_exponent = 3 # ground-level propagation; 2 is free space
+path_loss_exponent = 4 # steep ground-level loss keeps the zone local; 2 is free space

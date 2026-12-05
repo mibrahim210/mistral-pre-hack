@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import sys
 
@@ -49,12 +50,13 @@ def main() -> None:
     args = parser.parse_args()
 
     sim = Simulation.from_file(args.scenario)
-    out = open(args.csv, "w", newline="") if args.csv else None
-    writer = csv.DictWriter(out, FIELDS) if out else None
-    if writer:
-        writer.writeheader()
     ticks = 0
-    try:
+    with contextlib.ExitStack() as stack:
+        writer = None
+        if args.csv:
+            out = stack.enter_context(open(args.csv, "w", newline=""))
+            writer = csv.DictWriter(out, FIELDS)
+            writer.writeheader()
         while not sim.finished and (args.max_ticks is None or ticks < args.max_ticks):
             snapshot = sim.step()
             for row in rows(snapshot):
@@ -68,7 +70,4 @@ def main() -> None:
                         f"sats={row['sat_count']} cn0={row['avg_cn0']} J/S={row['j_s_db']}"
                     )
             ticks += 1
-    finally:
-        if out:
-            out.close()
     print(f"done: {ticks} ticks, {sim.operator.received} telemetry messages", file=sys.stderr)

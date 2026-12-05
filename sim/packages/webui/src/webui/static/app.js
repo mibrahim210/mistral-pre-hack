@@ -1,0 +1,312 @@
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("map");
+  const ctx = canvas.getContext("2d");
+  const TRAIL_LEN = 40;
+  const LOW_CN0 = 33.5, LOW_SATS = 8; // 33.5 = clean mean minus the 6 dB that draws the degraded ring
+
+  let snap = null;         // latest WorldSnapshot
+  let status = { playing: false, speed: 5, finished: false, name: "" };
+  let selected = null;
+  let connected = false;
+  const trails = {};       // drone_id -> [[x, y], ...]
+  let lastTs = -1;
+  let css = {};
+
+  function readColors() {
+    const s = getComputedStyle(document.documentElement);
+    for (const k of ["bg", "panel", "text", "muted", "border", "accent", "grid", "grid-strong",
+      "map-bg", "map-edge", "ok", "warn", "crit", "deny", "deny-fill", "degrade",
+      "degrade-fill", "inactive", "route", "font"]) {
+      css[k] = s.getPropertyValue("--" + k).trim();
+    }
+  }
+  readColors();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); });
+
+  // ---- data handling -------------------------------------------------
+  function droneStatus(v) {
+    const t = v.telemetry;
+    if (!t || !t.fix_valid) return "crit";
+    if ((t.avg_cn0 != null && t.avg_cn0 < LOW_CN0) || t.sat_count < LOW_SATS) return "warn";
+    return "ok";
+  }
+  const statusColor = (s) => ({ ok: css.ok, warn: css.warn, crit: css.crit })[s];
+  const statusLabel = { ok: "Fix OK", warn: "Degraded", crit: "No fix" };
+
+  function posError(v) {
+    const t = v.telemetry;
+    return t ? Math.hypot(t.x - v.state.x, t.y - v.state.y) : null;
+  }
+  function maxJS(v) {
+    const b = v.interference && v.interference.bands;
+    return b && b.length ? Math.max(...b.map((x) => x.j_s_db)) : null;
+  }
+
+  function ingest(data, st) {
+    if (data.ts < lastTs) { for (const k in trails) delete trails[k]; } // reset
+    lastTs = data.ts;
+    snap = data;
+    if (st) status = st;
+    for (const v of data.drones) {
+      const tr = trails[v.state.drone_id] || (trails[v.state.drone_id] = []);
+      const last = tr[tr.length - 1];
+      if (!last || last[0] !== v.state.x || last[1] !== v.state.y) tr.push([v.state.x, v.state.y]);
+      if (tr.length > TRAIL_LEN) tr.shift();
+    }
+    updateHeader();
+    updateFleet();
+    draw();
+  }
+
+  // ---- header ----------------------------------------------------------
+  function fmtTime(s) {
+    const t = Math.max(0, Math.floor(s));
+    return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+  }
+  function updateHeader() {
+    $("scenario").textContent = status.name || "Scenario";
+    $("clock").textContent = snap ? fmtTime(snap.ts) : "00:00";
+    const c = $("conn");
+    c.textContent = connected ? (status.finished ? "finished" : "connected") : "disconnected";
+    c.className = "pill " + (connected ? (status.finished ? "pill-warn" : "pill-ok") : "pill-critical");
+    $("btn-play").textContent = status.playing ? "Pause" : "Play";
+    const sp = $("speed");
+    if (document.activeElement !== sp) {
+      for (const o of sp.options) if (Number(o.value) === status.speed) sp.value = o.value;
+    }
+  }
+
+  // ---- fleet table -----------------------------------------------------
+  const rows = {};
+  function updateFleet() {
+    const body = $("fleet-body");
+    if (!snap || !snap.drones.length) return;
+    if (body.querySelector("td[colspan]")) body.innerHTML = "";
+    const seen = new Set();
+    for (const v of snap.drones) {
+      const id = v.state.drone_id;
+      seen.add(id);
+      let tr = rows[id];
+      if (!tr) {
+        tr = document.createElement("tr");
+        tr.innerHTML = '<td class="id"></td><td class="mode"></td><td><span class="pill fix"></span></td>' +
+          '<td class="num sats"></td><td class="num cn0"></td><td class="num err"></td>' +
+          '<td class="num js"></td><td><div class="row-actions">' +
+          '<button type="button" data-a="HOLD">Hold</button>' +
+          '<button type="button" data-a="RESUME">Resume</button>' +
+          '<button type="button" data-a="LAND">Land</button></div></td>';
+        tr.addEventListener("click", (e) => {
+          const b = e.target.closest("button");
+          if (b) {
+            fetch("/api/drones/" + encodeURIComponent(id) + "/command", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: b.dataset.a }),
+            });
+            return;
+          }
+          selected = selected === id ? null : id;
+          updateFleet(); draw();
+        });
+        rows[id] = tr;
+        body.appendChild(tr);
+      }
+      const t = v.telemetry, st = droneStatus(v), err = posError(v), js = maxJS(v);
+      tr.classList.toggle("sel", selected === id);
+      tr.querySelector(".id").textContent = id;
+      tr.querySelector(".mode").textContent = v.state.mode;
+      const pill = tr.querySelector(".fix");
+      pill.textContent = statusLabel[st];
+      pill.className = "pill fix " + { ok: "pill-ok", warn: "pill-warn", crit: "pill-critical" }[st];
+      tr.querySelector(".sats").textContent = t ? t.sat_count : "-";
+      tr.querySelector(".cn0").textContent = t && t.avg_cn0 != null ? t.avg_cn0.toFixed(1) : "-";
+      tr.querySelector(".err").textContent = err != null ? err.toFixed(1) : "-";
+      tr.querySelector(".js").textContent = js != null ? js.toFixed(1) : "-";
+    }
+    for (const id of Object.keys(rows)) {
+      if (!seen.has(id)) { rows[id].remove(); delete rows[id]; }
+    }
+  }
+
+  // ---- map ---------------------------------------------------------------
+  function niceStep(span) {
+    const raw = span / 8, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+    return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p;
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const r = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    draw();
+  }
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1;
+    const W = canvas.width / dpr, H = canvas.height / dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const wm = snap ? snap.width_m : 6000, hm = snap ? snap.height_m : 4000;
+    const pad = 14, bottom = 28;
+    const scale = Math.max(0.0001, Math.min((W - 2 * pad) / wm, (H - pad - bottom) / hm));
+    const mw = wm * scale, mh = hm * scale;
+    const ox = (W - mw) / 2, oy = pad + (H - pad - bottom - mh) / 2;
+    const X = (x) => ox + x * scale, Y = (y) => oy + mh - y * scale;
+
+    ctx.fillStyle = css["map-bg"];
+    ctx.fillRect(ox, oy, mw, mh);
+
+    // grid
+    const step = niceStep(Math.max(wm, hm));
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = css.grid;
+    ctx.beginPath();
+    for (let x = 0; x <= wm; x += step) { ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + mh); }
+    for (let y = 0; y <= hm; y += step) { ctx.moveTo(ox, Y(y)); ctx.lineTo(ox + mw, Y(y)); }
+    ctx.stroke();
+
+    // clip to map
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ox, oy, mw, mh); ctx.clip();
+
+    if (snap) {
+      for (const j of snap.jammers) drawJammerZone(j, X, Y, scale);
+      for (const v of snap.drones) drawRoute(v, X, Y);
+      for (const v of snap.drones) drawDrone(v, X, Y);
+      for (const j of snap.jammers) drawJammerMarker(j, X, Y);
+    } else {
+      ctx.fillStyle = css.muted; ctx.font = "13px " + css.font; ctx.textAlign = "center";
+      ctx.fillText("Waiting for data", ox + mw / 2, oy + mh / 2);
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = css["map-edge"]; ctx.lineWidth = 1;
+    ctx.strokeRect(ox + .5, oy + .5, mw, mh);
+
+    // scale bar
+    const barM = niceStep(wm / 3);
+    const bx = ox, by = oy + mh + 16;
+    ctx.strokeStyle = css.text; ctx.fillStyle = css.text; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + barM * scale, by);
+    ctx.lineTo(bx + barM * scale, by - 4); ctx.stroke();
+    ctx.font = "11px " + css.font; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(barM >= 1000 ? barM / 1000 + " km" : barM + " m", bx + barM * scale + 8, by - 2);
+    ctx.textAlign = "right";
+    ctx.fillStyle = css.muted;
+    ctx.fillText(wm + " x " + hm + " m", ox + mw, by - 2);
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function drawJammerZone(j, X, Y, scale) {
+    const cx = X(j.x), cy = Y(j.y);
+    ctx.lineWidth = 1.5;
+    if (j.active) {
+      ctx.setLineDash([6, 5]);
+      ctx.fillStyle = css["degrade-fill"]; ctx.strokeStyle = css.degrade;
+      ctx.beginPath(); ctx.arc(cx, cy, j.degrade_radius_m * scale, 0, 2 * Math.PI);
+      ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = css["deny-fill"]; ctx.strokeStyle = css.deny; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, j.deny_radius_m * scale, 0, 2 * Math.PI);
+      ctx.fill(); ctx.stroke();
+    } else {
+      ctx.setLineDash([2, 4]); ctx.strokeStyle = css.inactive;
+      ctx.beginPath(); ctx.arc(cx, cy, j.degrade_radius_m * scale, 0, 2 * Math.PI); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(cx, cy, j.deny_radius_m * scale, 0, 2 * Math.PI); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawJammerMarker(j, X, Y) {
+    const cx = X(j.x), cy = Y(j.y), c = j.active ? css.deny : css.inactive;
+    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx - 6, cy - 6); ctx.lineTo(cx + 6, cy + 6);
+    ctx.moveTo(cx + 6, cy - 6); ctx.lineTo(cx - 6, cy + 6); ctx.stroke();
+    ctx.font = "600 11px " + css.font; ctx.textAlign = "left";
+    ctx.fillText(j.jammer_id + (j.active ? "" : " (off)"), cx + 9, cy - 8);
+  }
+
+  function drawRoute(v, X, Y) {
+    if (v.waypoints.length < 2) return;
+    const sel = selected === v.state.drone_id;
+    ctx.strokeStyle = css.route; ctx.lineWidth = sel ? 2 : 1;
+    ctx.beginPath();
+    v.waypoints.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+    ctx.stroke();
+  }
+
+  function drawDrone(v, X, Y) {
+    const id = v.state.drone_id, sel = selected === id;
+    const col = statusColor(droneStatus(v));
+    const tr = trails[id] || [];
+    if (tr.length > 1) {
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+      for (let i = 1; i < tr.length; i++) {
+        ctx.globalAlpha = 0.15 + 0.6 * (i / tr.length);
+        ctx.beginPath(); ctx.moveTo(X(tr[i - 1][0]), Y(tr[i - 1][1]));
+        ctx.lineTo(X(tr[i][0]), Y(tr[i][1])); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    const px = X(v.state.x), py = Y(v.state.y);
+    const t = v.telemetry;
+    if (t) {
+      const ex = X(t.x), ey = Y(t.y);
+      const err = Math.hypot(t.x - v.state.x, t.y - v.state.y);
+      if (err > 5) {
+        ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ex, ey, 6, 0, 2 * Math.PI); ctx.stroke();
+    }
+    if (sel) {
+      ctx.strokeStyle = css.accent; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 15, 0, 2 * Math.PI); ctx.stroke();
+    }
+    // solid triangle oriented by heading (world angle; canvas y is flipped)
+    const a = -v.state.heading_rad;
+    ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+    ctx.fillStyle = col; ctx.strokeStyle = css["map-bg"]; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, 5.5); ctx.lineTo(-3, 0); ctx.lineTo(-6, -5.5);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = css.text; ctx.font = (sel ? "700 " : "600 ") + "11px " + css.font;
+    ctx.textAlign = "left";
+    ctx.fillText(id, px + 12, py - 10);
+  }
+
+  // ---- controls ---------------------------------------------------------
+  function post(body) {
+    return fetch("/api/control", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }).then((r) => r.json()).then((s) => { status = s; updateHeader(); }).catch(() => {});
+  }
+  $("btn-play").addEventListener("click", () => post({ action: status.playing ? "pause" : "play" }));
+  $("btn-step").addEventListener("click", () => post({ action: "step" }));
+  $("btn-reset").addEventListener("click", () => post({ action: "reset" }));
+  $("speed").addEventListener("change", (e) => post({ speed: Number(e.target.value) }));
+
+  // ---- websocket ----------------------------------------------------------
+  function connect() {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws.onopen = () => { connected = true; updateHeader(); };
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === "snapshot") ingest(m.data, m.status);
+    };
+    ws.onclose = () => { connected = false; updateHeader(); setTimeout(connect, 1500); };
+    ws.onerror = () => ws.close();
+  }
+
+  window.addEventListener("resize", resize);
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+  updateHeader();
+  connect();
+})();

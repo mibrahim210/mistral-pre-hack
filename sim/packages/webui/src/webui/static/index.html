@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GNSS jamming sim</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="title">
+    <h1 id="scenario">Scenario</h1>
+    <span id="clock" class="mono">00:00</span>
+    <span id="conn" class="pill pill-critical">connecting</span>
+  </div>
+  <div class="controls">
+    <button id="btn-play" type="button">Play</button>
+    <button id="btn-step" type="button">Step</button>
+    <button id="btn-reset" type="button">Reset</button>
+    <label class="speed">Speed
+      <select id="speed">
+        <option value="1">1x</option>
+        <option value="5" selected>5x</option>
+        <option value="10">10x</option>
+        <option value="30">30x</option>
+      </select>
+    </label>
+  </div>
+</header>
+<main class="layout">
+  <section class="map-wrap">
+    <div class="canvas-box"><canvas id="map" aria-label="Map of drones and jamming zones"></canvas></div>
+    <div class="legend" aria-label="Legend">
+      <span><i class="sw sw-deny"></i>Deny zone</span>
+      <span><i class="sw sw-degrade"></i>Degraded zone</span>
+      <span><i class="sw sw-true"></i>True position</span>
+      <span><i class="sw sw-est"></i>Estimated position</span>
+    </div>
+  </section>
+  <aside class="fleet">
+    <h2>Fleet</h2>
+    <div class="table-scroll">
+      <table id="fleet">
+        <thead><tr>
+          <th>Drone</th><th>Mode</th><th>Fix</th><th class="num">Sats</th>
+          <th class="num">C/N0</th><th class="num">Err (m)</th><th class="num">J/S</th><th></th>
+        </tr></thead>
+        <tbody id="fleet-body"><tr><td colspan="8" class="muted">Waiting for data</td></tr></tbody>
+      </table>
+    </div>
+  </aside>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -17,6 +17,27 @@ Three fixed constraints:
 - The **drone is a standalone component**. It runs on its own with nothing else started, and the
   design allows several drones later without rework.
 
+## Status
+
+Implemented on branch `sim-2d` under `sim/`: milestones 1 to 5 and 7, plus a web UI that was not
+in the first version of this plan. Not done: milestone 6 (link to the existing backend) and
+milestone 8 (spoofing and meaconing). See `sim/README.md` for how to run it.
+
+Differences from the plan as first written:
+
+- The bus is synchronous and in-process rather than asyncio. A run is deterministic and the
+  drone-to-operator link does not cross a process boundary yet.
+- The dataset package is `jt-dataset` (module `jt_dataset`).
+- A jammer can be given a `deny_radius_m` instead of a power; the power is derived. Jammers can be
+  added and removed while a run is in progress.
+- Scenarios use a path-loss exponent of 4 rather than free space (2), so a danger zone stays local
+  on a map a few kilometres wide. In free space the degraded zone is about five times the deny
+  radius.
+- The model reacts to distance gradually. The real receiver, facing a jammer that is switched on
+  at full power, drops in one second. The static validation run reproduces the clean level, the
+  total loss during the attack and the return afterwards, but not the one or two seconds at about
+  20 dB-Hz that precede the loss, and it recovers in 2 to 5 s where the recordings take 2 to 40 s.
+
 ## Architecture
 
 ```mermaid
@@ -178,13 +199,14 @@ pyproject.toml            # workspace root, shared dev tools (ruff, pytest)
 uv.lock
 packages/
   sim-core/               # messages, simulated clock, Bus interface, geometry helpers
-  dataset/                # RINEX + JSON loader, baseline and attack-profile extraction
+  jt-dataset/             # RINEX + JSON loader, baseline and attack-profile extraction
   gnss-sim/
   jammer-sim/
   drone/                  # standalone: route following, position estimate, telemetry;
                           # depends on sim-core only, has its own `drone` command
   operator-stub/          # receives telemetry, prints or stores it
   runner/                 # wires everything from a scenario file, CLI entry point
+  webui/                  # map of the fleet and the danger zones, run controls
 scenarios/
   single_jammer.toml      # source (synthetic | dataset), noise levels, seed,
                           # [[drones]] id + route, [[jammers]] x/y/power/bands/schedule
@@ -214,6 +236,16 @@ uv usage:
 | 6 | Operator link to the existing backend | Simulated telemetry appears in ClickHouse and drives a forecast |
 | 7 | Later: several drones | Two drones in one scenario get different interference according to their own distance to the jammer |
 | 8 | Later: spoofing and meaconing | Reported position is pulled away from true position while C/N0 stays healthy |
+
+## Web UI
+
+`uv run sim-web --scenario scenarios/fleet.toml` serves a single page: a 2D map with each jammer's
+deny zone and degraded zone, each drone's true and estimated position, its route, and a fleet table
+(mode, fix, satellites, C/N0, position error, J/S) with Hold, Resume and Land buttons. Play, pause,
+step, reset and speed are in the header.
+
+The backend already accepts `POST /api/jammers` and `DELETE /api/jammers/{id}`. Drawing a danger
+zone on the map is the next step and only needs the front-end part.
 
 ## Open questions
 

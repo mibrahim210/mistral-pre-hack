@@ -31,13 +31,13 @@ id = "jam-north"
 x = 3000
 y = 2700
 deny_radius_m = 600
-path_loss_exponent = 3
+path_loss_exponent = 4
 
 [[jammers]]
 id = "jam-south"
 x = 4300
 y = 900
 deny_radius_m = 400
-path_loss_exponent = 3
+path_loss_exponent = 4
 start_s = 120
 end_s = 600

@@ -74,9 +74,11 @@ class Simulation:
     # ---- time ----------------------------------------------------------
     @property
     def finished(self) -> bool:
+        """A scenario with a duration runs for exactly that long, even once every drone has
+        arrived (a parked drone still reports). Without one it ends when all drones are done."""
         duration = self.scenario.duration_s
-        if duration is not None and self.clock.now > duration:
-            return True
+        if duration is not None:
+            return self.clock.now > duration
         return bool(self.drones) and all(d.finished for d in self.drones.values())
 
     def step(self) -> WorldSnapshot:
